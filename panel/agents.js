@@ -19,6 +19,12 @@ const AGENT_NAMES = {
   kimi: 'Kimi',
 }
 
+// How long one roster read may take before it counts as failed, and how often to re-read even
+// without events, in case the host never reports an agent's exit.
+const SNAPSHOT_TIMEOUT = 10000
+const HOST_TIMEOUT = 8000
+const RESYNC_EVERY = 60000
+
 export function watchAgents(onChange) {
   /** @type {Map<string, ReturnType<typeof normalize>>} */
   let byKey = new Map()
@@ -67,36 +73,68 @@ export function watchAgents(onChange) {
     orca.on('workspace.changed', refresh),
   ]
   refresh()
+  const resync = setInterval(() => document.hidden || refresh(), RESYNC_EVERY)
 
   return () => {
     stopped = true
     clearTimeout(timer)
+    clearInterval(resync)
     for (const sub of subscriptions) typeof sub === 'function' ? sub() : sub?.dispose?.()
   }
 }
 
+// Warn once when the roster source changes, not on every refresh.
+let source = null
+const useSource = (next, message) => {
+  if (source !== next) console.warn(message)
+  source = next
+}
+
 async function readAll() {
   try {
-    const answer = await orca.plugin.request('office.snapshot', {})
+    const answer = await orca.plugin.request('office.snapshot', {}, { timeoutMs: SNAPSHOT_TIMEOUT })
     const agents = answer?.agents ?? answer?.output?.agents ?? []
-    return agents.map(normalize)
+    if (source === 'focused') console.warn('[hq] all-workspace roster available again')
+    source = 'all'
+    return keyed(agents)
   } catch (error) {
     // No worker (not approved or not running): the focused workspace is still readable here.
-    console.warn(`[hq] all-workspace roster unavailable (${error?.code ?? error}); showing the focused workspace`)
+    useSource('focused', `[hq] all-workspace roster unavailable (${error?.code ?? error}); showing the focused workspace`)
+    const signal = AbortSignal.timeout(HOST_TIMEOUT)
     const [{ agents }, context] = await Promise.all([
-      orca.host.call('agents.list', {}),
-      orca.host.call('workspace.readContext', {}).catch(() => null),
+      orca.host.call('agents.list', {}, { signal }),
+      orca.host.call('workspace.readContext', {}, { signal }).catch(() => null),
     ])
-    return agents.map((agent) =>
-      normalize({ ...agent, workspaceName: context?.displayName ?? '', branch: context?.branch ?? null }),
+    return keyed(
+      agents.map((agent) => ({
+        ...agent,
+        workspaceId: context?.workspaceId ?? 'focused',
+        workspaceName: context?.displayName ?? '',
+        branch: context?.branch ?? null,
+      })),
     )
   }
 }
 
-function normalize(agent) {
+// Agents without a terminal or session are keyed by workspace, kind and order, not by title:
+// titles change while an agent works, and a new key would send it to a new desk.
+function keyed(agents) {
+  const seen = new Map()
+  return agents.map((agent) => {
+    let key = agent.terminalId ?? agent.sessionId
+    if (!key) {
+      const base = `${agent.workspaceId}:${agent.agent ?? 'agent'}`
+      const n = seen.get(base) ?? 0
+      seen.set(base, n + 1)
+      key = `${base}#${n}`
+    }
+    return normalize(agent, key)
+  })
+}
+
+function normalize(agent, key) {
   const kind = agent.agent ?? 'agent'
   const label = AGENT_NAMES[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1)
-  const key = agent.terminalId ?? agent.sessionId ?? `${agent.workspaceId}:${agent.title}`
   return {
     key,
     sessionId: agent.sessionId ?? null,
