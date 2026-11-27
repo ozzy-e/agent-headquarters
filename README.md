@@ -55,8 +55,9 @@ its plugin key, then run `orca plugin open <plugin-key>`. An open workspace is r
 - Working agents sit at their desks; agents needing attention are marked in amber or red.
   Finished agents can stay at their desks, relax, or mingle, depending on your settings.
 - Select a person, desk, or roster entry to see details. Press Escape or use × to close them.
-- The **Agents** tab shows the live roster, including agents without a desk when more than
-  twelve are present. **Settings** controls tags, breaks, camera, skyline, and battery saver.
+- The **Agents** tab shows the live roster. With more than twelve agents, those without a desk
+  hot-desk in the lounge and café while seats last; the roster lists everyone either way.
+  **Settings** controls tags, breaks, camera, skyline, and battery saver.
 - Name tags can show the agent, task, or project, and can be limited to busy agents or hidden.
   Finished agents have a quiet name-only tag.
 

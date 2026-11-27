@@ -189,7 +189,8 @@ export function createCast(scene, kit, floor) {
     spotOwner.clear()
     for (const person of [...people.values()]) {
       const agent = agents.get(person.key)
-      if (!agent?.desk) {
+      const place = agent && desiredPlace(null, agent)
+      if (!place) {
         remove(person)
         continue
       }
@@ -198,8 +199,8 @@ export function createCast(scene, kit, floor) {
       person.path.length = 0
       person.settle = null
       person.leaving = false
-      person.place = desiredPlace(null, agent)
-      if (person.place.kind === 'spot') spotOwner.set(person.place.spot, person.key)
+      person.place = place
+      if (place.kind === 'spot') spotOwner.set(place.spot, person.key)
       settle(person)
       person.mixer.update(0)
     }
@@ -488,18 +489,21 @@ export function createCast(scene, kit, floor) {
     for (const [spot, owner] of spotOwner) if (owner !== key) occupied.add(spot.group)
     const options = floor.spots.filter((spot) =>
       (!spotOwner.has(spot) || spotOwner.get(spot) === key) && (!leaving || spot.group !== leaving))
-    const weight = (spot) => (occupied.has(spot.group) ? breaks.join : 1)
+    const weight = (spot) => (occupied.has(spot.group) ? breaks?.join ?? 1 : 1)
     let roll = Math.random() * options.reduce((sum, spot) => sum + weight(spot), 0)
     return options.find((spot) => (roll -= weight(spot)) < 0) ?? null
   }
 
+  // Where an agent belongs: its desk, or a hangout once it is done (breaks permitting). Agents
+  // without a desk (more agents than desks) hot-desk at a hangout whatever their state, and are
+  // left out (null) only when every hangout is taken.
   const desiredPlace = (person, agent) => {
-    if (agent.state === 'done' && breaks) {
+    if ((agent.state === 'done' && breaks) || !agent.desk) {
       if (person?.place?.kind === 'spot') return person.place
       const spot = pickSpot(agent.key)
       if (spot) return { kind: 'spot', spot }
     }
-    return { kind: 'desk', desk: agent.desk }
+    return agent.desk ? { kind: 'desk', desk: agent.desk } : null
   }
 
   // Someone who has spent a while at one hangout may wander over to another.
@@ -521,15 +525,15 @@ export function createCast(scene, kit, floor) {
     sync(agents, firstSync) {
       const keep = new Set()
       for (const agent of agents) {
-        if (!agent.desk) continue
-        keep.add(agent.key)
         let person = people.get(agent.key)
         const stateChanged = person && person.state !== agent.state
         if (person) person.state = agent.state
         if (!person) {
+          const place = desiredPlace(null, agent)
+          if (!place) continue
+          keep.add(agent.key)
           person = spawn(agent.key)
           person.state = agent.state
-          const place = desiredPlace(null, agent)
           if (place.kind === 'spot') spotOwner.set(place.spot, agent.key)
           if (firstSync) {
             person.place = place
@@ -543,10 +547,11 @@ export function createCast(scene, kit, floor) {
           }
           continue
         }
+        keep.add(agent.key)
         // Back before reaching the door: turn around instead of leaving an empty desk.
         person.leaving = false
         const place = desiredPlace(person, agent)
-        if (!samePlace(place, person.place)) goTo(person, place)
+        if (place && !samePlace(place, person.place)) goTo(person, place)
         else if (stateChanged && person.mode === 'seated') fidget(person, true)
       }
       for (const person of [...people.values()]) {
