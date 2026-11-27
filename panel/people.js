@@ -397,6 +397,7 @@ export function createCast(scene, kit, floor) {
     const path = floor.route ? floor.route(person.root.position, at) : route(person.root.position, at)
     if (!path) {
       if (person.place.kind === 'exit') return remove(person)
+      if (person.place.kind === 'desk') person.place.desk.chair('tucked', { duration: 0.6 })
       if (person.place.kind === 'spot') spotOwner.delete(person.place.spot)
       person.place = null
       person.mode = 'standing'
@@ -542,7 +543,8 @@ export function createCast(scene, kit, floor) {
           }
           continue
         }
-        if (person.leaving) continue
+        // Back before reaching the door: turn around instead of leaving an empty desk.
+        person.leaving = false
         const place = desiredPlace(person, agent)
         if (!samePlace(place, person.place)) goTo(person, place)
         else if (stateChanged && person.mode === 'seated') fidget(person, true)
