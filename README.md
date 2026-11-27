@@ -95,6 +95,7 @@ the device, scene, and number of agents; use battery saver if needed.
 orca plugin validate .
 orca plugin dev watch . --shot .orca/shots
 orca plugin dev request . office.snapshot
+orca plugin test .
 ```
 
 The watch command loads code into Orca and may ask for approval; it reloads on changes and
@@ -111,6 +112,7 @@ HTML/Three.js panel; use the desktop app to check the actual scene.
 | `panel/hub-commons.js`, `panel/hub-navigation.js` | Social areas and walking routes. |
 | `panel/assets/`, `panel/vendor/three/` | Models, textures, city art, and vendored Three.js. |
 | `tools/` | Office and avatar build scripts and model sources. |
+| `test/` | Worker tests, run by `orca plugin test .`. |
 
 The New York office is built with Blender from `panel/assets/office/layout.json` and
 `tools/build_office.py`; the other offices are built in Three.js. To rebuild New York
