@@ -75,10 +75,13 @@ for the current session. Inspect the source and Orca's approval prompt before in
 
 ## Performance
 
-The office targets 30 frames per second during movement and 15 while idle. Battery saver
-halves those targets and disables ambient occlusion. Ambient occlusion otherwise runs at
-half resolution, and idle shadow updates are throttled. Actual resource use and frame rates
-depend on the device, scene, and number of agents; use battery saver if needed.
+The office targets 30 frames per second during movement and 15 while idle, and stops drawing
+while the panel is off screen. Battery saver halves those targets, disables ambient occlusion,
+renders at 1x pixel density and stops the name-tag animations. Ambient occlusion otherwise runs
+at half resolution, and idle shadow updates are throttled. If the device keeps falling well
+behind the frame rate for several seconds, the office turns ambient occlusion off and then drops
+to 1x pixel density for the rest of the session. Actual resource use and frame rates depend on
+the device, scene, and number of agents; use battery saver if needed.
 
 ## Development
 

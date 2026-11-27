@@ -75,7 +75,8 @@ export async function createOffice(host, { onPick }) {
   const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: true })
   await renderer.init()
   renderer.setClearColor(0x000000, 0)
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
+  const FULL_PIXEL_RATIO = Math.min(devicePixelRatio, 1.5)
+  renderer.setPixelRatio(FULL_PIXEL_RATIO)
   renderer.setSize(host.clientWidth, host.clientHeight, false) // CSS owns the canvas display size
   renderer.toneMapping = THREE.AgXToneMapping
   renderer.toneMappingExposure = BAKED_EXPOSURE
@@ -161,7 +162,17 @@ export async function createOffice(host, { onPick }) {
     })
   }
 
+  // Battery saver and a slow device both trade image quality for time: saver drops ambient
+  // occlusion and renders at 1x pixels; `degraded` (raised by the render loop) does it in steps.
+  let saver = false
+  let degraded = 0
   let pipeline = buildPipeline(renderer, scene, camera, true)
+  const applyQuality = () => {
+    renderer.setPixelRatio(saver || degraded >= 2 ? 1 : FULL_PIXEL_RATIO)
+    pipeline.dispose()
+    pipeline = buildPipeline(renderer, scene, camera, !saver && degraded < 1)
+    pipeline.render()
+  }
 
   // Name tags: one pill per agent, pinned above the head every frame by a thin stem. When pills
   // would overlap, the less urgent ones rise above the others on longer stems: the selected
@@ -374,9 +385,27 @@ export async function createOffice(host, { onPick }) {
   let last = performance.now()
   let pending = 0
   let idleFrames = 0
+  // Adaptive quality: when display frames keep arriving much later than the frame rate needs for
+  // seconds on end, the device cannot keep up; drop ambient occlusion first, then render at 1x
+  // pixels. Quality never steps back up in a session, so it cannot oscillate.
+  let lag = 1000 / 60
+  let slowFor = 0
+  let steppedAt = 0
   const frame = (now) => {
-    pending += Math.min(0.1, (now - last) / 1000)
+    const gap = now - last
+    pending += Math.min(0.1, gap / 1000)
     last = now
+    // Gaps over 250 ms are a paused or throttled window (hidden, occluded), not a slow device.
+    if (gap > 250) lag = 1000 / 60
+    else lag += (gap - lag) * 0.1
+    slowFor = gap <= 250 && !saver && degraded < 2 && lag > 1500 / fps ? slowFor + gap : 0
+    if (slowFor > 3000 && now - steppedAt > 10000) {
+      degraded++
+      steppedAt = now
+      slowFor = 0
+      console.info(`[hq] the office is drawing slowly; ${degraded === 1 ? 'ambient occlusion off' : 'rendering at 1x pixels'}`)
+      applyQuality()
+    }
     const moving = cast.moving
     // A few ms of slack, so the cap lands on whole display frames instead of skipping one more.
     if (pending < 1 / (moving ? fps : fps / 2) - 0.004) return
@@ -396,6 +425,8 @@ export async function createOffice(host, { onPick }) {
     if (on === running) return
     running = on
     last = performance.now()
+    lag = 1000 / 60
+    slowFor = 0
     renderer.setAnimationLoop(on ? frame : null)
   }
   const onScreen = new IntersectionObserver((entries) => run(entries.at(-1).isIntersecting))
@@ -431,11 +462,10 @@ export async function createOffice(host, { onPick }) {
       if ('camera' in o) cameraMode = o.camera
       if ('city' in o) city = o.city
       fit()
-      if ('saver' in o && (o.saver ? 15 : 30) !== fps) {
-        fps = o.saver ? 15 : 30
-        pipeline.dispose()
-        pipeline = buildPipeline(renderer, scene, camera, !o.saver)
-        pipeline.render()
+      if ('saver' in o && o.saver !== saver) {
+        saver = o.saver
+        fps = saver ? 15 : 30
+        applyQuality()
       }
     },
     dispose() {
