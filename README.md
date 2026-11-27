@@ -1,0 +1,121 @@
+# Agent Headquarters
+
+**Your agents have an office. You're the CEO.**
+
+Agent Headquarters gives your Orca agents human-shaped avatars and brings them together
+in a living 3D workplace. See who's at their desk, who's waiting for your input, and who's
+taking a break. Pick an office, check in on your team, and get back to building.
+
+No meetings required.
+
+![Agent Headquarters showing example agents in the New York office](docs/images/office.png)
+
+## Take a tour
+
+Twelve tech hubs, twelve different offices. Switch locations whenever your team needs a
+change of scenery.
+
+| Bay Area | Seattle |
+|---|---|
+| ![Example agents in the Bay Area office](docs/images/bay-area.png) | ![Example agents in the Seattle office](docs/images/seattle.png) |
+| **Austin** | **Los Angeles** |
+| ![Example agents in the Austin office](docs/images/austin.png) | ![Example agents in the Los Angeles office](docs/images/los-angeles.png) |
+
+Make the office yours: choose a hub, customize name tags, set the camera, and decide
+how your agents spend their downtime.
+
+![Office and name tag settings](docs/images/settings.png)
+
+Screenshots use example agent data.
+
+## Requirements
+
+- Orca 1.4.247 or later, running the desktop app.
+- A graphics device and runtime supporting WebGPU or WebGL 2.
+
+## Install
+
+Clone or download this repository on the machine running Orca, then run:
+
+```sh
+orca plugin install /path/to/agent-headquarters
+```
+
+Orca displays the plugin's requested access and an approval command. Review the source and
+grants, then run the command Orca provides to approve it. Once this repository is published,
+Orca also supports installing directly from its GitHub `owner/repository` or Git URL with
+`orca plugin install`. The installed version is pinned to a commit.
+
+Open **Agent Headquarters** in Orca's right sidebar. You can also use `orca plugin list` to find
+its plugin key, then run `orca plugin open <plugin-key>`. An open workspace is required.
+
+## Using the office
+
+- Choose from twelve US tech hub offices in **Settings**. Desks stay assigned when you switch.
+- Working agents sit at their desks; agents needing attention are marked in amber or red.
+  Finished agents can stay at their desks, relax, or mingle, depending on your settings.
+- Select a person, desk, or roster entry to see details. Press Escape or use × to close them.
+- The **Agents** tab shows the live roster, including agents without a desk when more than
+  twelve are present. **Settings** controls tags, breaks, camera, skyline, and battery saver.
+- Name tags can show the agent, task, or project, and can be limited to busy agents or hidden.
+  Finished agents have a quiet name-only tag.
+
+The scene is a visual representation of agent state, not evidence that an agent is actually
+performing the depicted activity.
+
+## Access and privacy
+
+Agent Headquarters runs a trusted worker and requests `workspace:read` and `agent:read`. It lists
+workspaces and their agents to build the roster, including agent tasks and workspace names.
+The worker does not write to Orca or send commands to terminals. If the all-workspace snapshot
+is unavailable, the panel falls back to the focused workspace.
+
+Settings are stored in the panel's local storage when available; otherwise they last only
+for the current session. Inspect the source and Orca's approval prompt before installing.
+
+## Performance
+
+The office targets 30 frames per second during movement and 15 while idle. Battery saver
+halves those targets and disables ambient occlusion. Ambient occlusion otherwise runs at
+half resolution, and idle shadow updates are throttled. Actual resource use and frame rates
+depend on the device, scene, and number of agents; use battery saver if needed.
+
+## Development
+
+```sh
+orca plugin validate .
+orca plugin dev watch . --shot .orca/shots
+orca plugin dev request . office.snapshot
+```
+
+The watch command loads code into Orca and may ask for approval; it reloads on changes and
+saves panel screenshots while the panel is visible. `office.snapshot` shows the worker's
+all-workspace roster. `orca plugin check .` validates the plugin but does not render this
+HTML/Three.js panel; use the desktop app to check the actual scene.
+
+| Path | Purpose |
+|---|---|
+| `worker/main.js`, `panel/agents.js` | Workspace snapshots and live agent roster. |
+| `panel/main.js`, `panel/index.html`, `panel/tags.js` | Controls, details, and name tags. |
+| `panel/office.js`, `panel/people.js` | Scene, camera, picking, avatars, and movement. |
+| `panel/hubs.js`, `panel/hub-interior.js`, `panel/hub-programs.js` | Hub catalog and alternate office layouts. |
+| `panel/hub-commons.js`, `panel/hub-navigation.js` | Social areas and walking routes. |
+| `panel/assets/`, `panel/vendor/three/` | Models, textures, city art, and vendored Three.js. |
+| `tools/` | Office and avatar build scripts and model sources. |
+
+The New York office is built with Blender from `panel/assets/office/layout.json` and
+`tools/build_office.py`; the other offices are built in Three.js. To rebuild New York
+(Blender 5.3 and Node for glTF Transform):
+
+```sh
+tools/fetch_sources.sh
+Blender -b -P tools/build_office.py -- preview .orca/shots/preview.png
+Blender -b -P tools/build_office.py -- bake 2048 256
+```
+
+## Credits and licensing
+
+Third-party assets and their licenses are listed in [asset credits](panel/assets/CREDITS.md),
+including Microsoft Rocketbox and the CC BY-SA 4.0 New York window photograph. The repository
+does not currently specify a license for its own code; obtain permission before reuse or
+redistribution.

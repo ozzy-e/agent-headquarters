@@ -1,0 +1,588 @@
+// The people in the office: one Rocketbox avatar per agent, driven by real motion capture.
+//
+// loadCast(gltf) loads the avatars and clips once. createCast(scene, kit, floor) then gives:
+//   sync(agents, firstSync)  agents: [{ key, state, desk }]. Each person sits at their desk while
+//                            the agent works or needs you, and hangs out in the office's social
+//                            places when it is done: sitting in a lounge, at a café table, or
+//                            standing at the coffee bar or a game, now and then moving on to
+//                            another. They walk out when the agent goes away. On the first sync
+//                            everyone is simply placed, so opening the panel is not a parade.
+//   update(dt)               advance animation and walking
+//   head(key)                world position of that person's head, or null
+//   changeFloor(floor, roster) relocates the existing cast when an office plan changes
+//   setBreaks(style)         'desk' keeps finished agents at their desks; 'relax' or 'mingle'
+//                            sends them to the social places, mingle moving around more
+//   pick(raycaster)          key of the person under the ray, or null
+//
+// `floor` describes the office: { entrance, aisles: [x...], crossings: [z...], spots: [...] }.
+// A spot is a social place: { x, z, yaw, group } to stand, or { sit, pelvis: Vector3, yaw,
+// approach: Vector3, group } to sit. `group` is the hangout it belongs to.
+// Avatars face +z at yaw 0; a desk seat is { pelvis: Vector3, yaw }.
+
+import * as THREE from 'three/webgpu'
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
+
+const AVATARS = [
+  'Female_Adult_02',
+  'Male_Adult_08',
+  'Female_Adult_05',
+  'Male_Adult_02',
+  'Female_Adult_14',
+  'Male_Adult_04',
+  'Female_Adult_09',
+  'Male_Adult_14',
+]
+const CLIPS = [
+  'sit_work',
+  'sit_think',
+  'sit_wait',
+  'sit_look',
+  'sit_yawn',
+  'stand_idle',
+  'walk',
+  'sit_down',
+  'stand_up',
+]
+const SEATED = {
+  working: ['sit_work', 'sit_think'],
+  waiting: ['sit_wait', 'sit_look'],
+  blocked: ['sit_wait', 'sit_look'],
+  done: ['sit_yawn', 'sit_look'],
+  social: ['sit_look', 'sit_think', 'sit_yawn'],
+}
+const UP = new THREE.Vector3(0, 1, 0)
+const TURN_RATE = 7 // rad/s
+// The captured walk is an easy stroll; play it this much faster and move to match, so people
+// cross the floor briskly without their feet sliding.
+const WALK_PACE = 2
+const MOVING = new Set(['walking', 'aligning', 'sitting', 'rising', 'settling'])
+// Lounge seats have backs and tables in front, so people do not use the desk's walk-in sit-down
+// clip there: they stand in front of the seat and settle back onto it, and the reverse to leave.
+const SETTLE_TIME = 0.8 // s
+// What finished agents do. `stay`: ms at one hangout before they may move on, as [min, span];
+// `move`: the chance they then go somewhere else; `join`: how much they prefer hangouts where
+// someone already is.
+const BREAKS = {
+  desk: null, // stay at the desk
+  relax: { stay: [40000, 70000], move: 0.6, join: 3 },
+  mingle: { stay: [14000, 22000], move: 0.9, join: 6 },
+}
+
+export async function loadCast(gltf) {
+  const avatars = await Promise.all(
+    AVATARS.map(async (name) => {
+      const { scene } = await gltf.loadAsync(`./assets/people/${name}.glb`)
+      scene.traverse((o) => {
+        if (!o.isMesh) return
+        o.castShadow = true
+        o.receiveShadow = true
+        o.frustumCulled = false // skinned bounds do not follow the pose
+        const m = o.material
+        if (m.transparent) Object.assign(m, { transparent: false, alphaTest: 0.45, depthWrite: true })
+      })
+      return { name, gender: name.startsWith('Female') ? 'f' : 'm', scene }
+    }),
+  )
+  const motion = {}
+  for (const gender of ['m', 'f']) {
+    motion[gender] = Object.fromEntries(
+      await Promise.all(
+        CLIPS.map(async (id) => {
+          const { animations } = await gltf.loadAsync(`./assets/motion/${gender}_${id}.glb`)
+          const clip = animations[0]
+          clip.name = id
+          return [id, clip]
+        }),
+      ),
+    )
+  }
+  // Measure each rig's clips once: where the pelvis is at key moments, and how fast the walk is.
+  // Clips also carry facial and nub bones the avatars do not have; drop those tracks. Keep every
+  // node the avatar has: the biped root (Bip01) is not a bone but carries the root motion.
+  const metrics = {}
+  for (const gender of ['m', 'f']) {
+    const sample = avatars.find((a) => a.gender === gender)
+    const nodes = new Set()
+    sample.scene.traverse((o) => o.name && nodes.add(o.name))
+    for (const clip of Object.values(motion[gender])) {
+      clip.tracks = clip.tracks.filter((t) => nodes.has(t.name.slice(0, t.name.lastIndexOf('.'))))
+    }
+    metrics[gender] = measure(sample.scene, motion[gender])
+  }
+  return { avatars, motion, metrics }
+}
+
+function pelvisOf(root) {
+  let pelvis = null
+  root.traverse((o) => {
+    if (!pelvis && o.isBone && /Pelvis$/.test(o.name)) pelvis = o
+  })
+  return pelvis
+}
+function headOf(root) {
+  let head = null
+  root.traverse((o) => {
+    if (!head && o.isBone && /Head$/.test(o.name)) head = o
+  })
+  return head
+}
+
+function measure(template, clips) {
+  const body = cloneSkinned(template)
+  const pelvis = pelvisOf(body)
+  const mixer = new THREE.AnimationMixer(body)
+  const at = (clip, time) => {
+    mixer.stopAllAction()
+    const action = mixer.clipAction(clip)
+    // Play once and clamp, so sampling at the clip's end does not wrap back to its start.
+    action.reset().setLoop(THREE.LoopOnce, 1).play()
+    action.clampWhenFinished = true
+    mixer.setTime(time)
+    body.updateMatrixWorld(true)
+    const p = pelvis.getWorldPosition(new THREE.Vector3())
+    action.stop()
+    return p
+  }
+  const walkStart = at(clips.walk, 0)
+  const walkEnd = at(clips.walk, clips.walk.duration)
+  const walkSpeed = Math.hypot(walkEnd.x - walkStart.x, walkEnd.z - walkStart.z) / clips.walk.duration
+  removeDrift(clips.walk, pelvis.parent.name)
+  const result = {
+    walkSpeed,
+    walk: at(clips.walk, 0),
+    seated: at(clips.sit_work, 0),
+    standing: at(clips.stand_idle, 0),
+    sitStart: at(clips.sit_down, 0),
+    sitEnd: at(clips.sit_down, clips.sit_down.duration),
+    standStart: at(clips.stand_up, 0),
+    standEnd: at(clips.stand_up, clips.stand_up.duration),
+  }
+  mixer.stopAllAction()
+  return result
+}
+
+// The walk cycle carries the root forward; take the straight-line drift out so the code moves
+// the person and the cycle keeps only its bob and sway.
+function removeDrift(clip, rootName) {
+  const track = clip.tracks.find((t) => t.name === `${rootName}.position`)
+  if (!track) return
+  const { times, values } = track
+  const n = times.length
+  const span = times[n - 1] - times[0]
+  for (let axis = 0; axis < 3; axis++) {
+    const first = values[axis]
+    const drift = values[(n - 1) * 3 + axis] - first
+    for (let i = 0; i < n; i++) values[i * 3 + axis] -= (drift * (times[i] - times[0])) / span
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+export function createCast(scene, kit, floor) {
+  const people = new Map()
+  const usedAvatars = new Map() // avatar name -> count
+  const headPosition = new THREE.Vector3()
+  const walkDirection = new THREE.Vector3()
+  const spotOwner = new Map() // spot -> key
+  const changeFloor = (next, agents) => {
+    floor = next
+    spotOwner.clear()
+    for (const person of [...people.values()]) {
+      const agent = agents.get(person.key)
+      if (!agent?.desk) {
+        remove(person)
+        continue
+      }
+      person.mixer.stopAllAction()
+      person.action = null
+      person.path.length = 0
+      person.settle = null
+      person.leaving = false
+      person.place = desiredPlace(null, agent)
+      if (person.place.kind === 'spot') spotOwner.set(person.place.spot, person.key)
+      settle(person)
+      person.mixer.update(0)
+    }
+  }
+
+  const pickAvatar = (key) => {
+    // Prefer someone not in the office yet; otherwise reuse the least-used look.
+    let best = kit.avatars[0]
+    let bestCount = Infinity
+    const offset = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % kit.avatars.length
+    for (let i = 0; i < kit.avatars.length; i++) {
+      const avatar = kit.avatars[(offset + i) % kit.avatars.length]
+      const count = usedAvatars.get(avatar.name) ?? 0
+      if (count < bestCount) (best = avatar), (bestCount = count)
+    }
+    usedAvatars.set(best.name, bestCount + 1)
+    return best
+  }
+
+  const spawn = (key) => {
+    const avatar = pickAvatar(key)
+    const body = cloneSkinned(avatar.scene)
+    const root = new THREE.Group()
+    root.add(body)
+    const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 1.8, 8), new THREE.MeshBasicMaterial({ visible: false }))
+    hit.position.y = 0.9
+    root.add(hit)
+    scene.add(root)
+    const mixer = new THREE.AnimationMixer(body)
+    const person = {
+      key,
+      avatar,
+      root,
+      hit,
+      head: headOf(body),
+      mixer,
+      clips: kit.motion[avatar.gender],
+      m: kit.metrics[avatar.gender],
+      action: null,
+      clipId: null,
+      mode: 'idle', // seated | standing | walking | aligning | sitting | rising | settling
+      place: null, // { kind: 'desk', desk } | { kind: 'spot', spot } | { kind: 'exit' }
+      path: [],
+      state: 'working',
+      nextFidget: 0,
+      settle: null, // { from, to, t, then } while easing onto or off a lounge seat
+      stayUntil: 0, // when a person at a hangout may move on to another
+      leaving: false,
+    }
+    mixer.addEventListener('finished', (e) => e.action === person.action && finishTransition(person))
+    people.set(key, person)
+    return person
+  }
+
+  // --- animation ---------------------------------------------------------------------------
+
+  const play = (person, id, { once = false, fade = 0.35 } = {}) => {
+    const clip = person.clips[id]
+    const next = person.mixer.clipAction(clip)
+    next.reset()
+    next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity)
+    next.clampWhenFinished = once
+    next.timeScale = id === 'walk' ? WALK_PACE : 1
+    // Offset loops so a room full of people never breathes in unison.
+    if (!once) next.time = Math.random() * clip.duration
+    next.play()
+    if (person.action && person.action !== next) person.action.crossFadeTo(next, fade, false)
+    person.action = next
+    person.clipId = id
+  }
+
+  const local = (person, v) => v.clone().setY(0).applyAxisAngle(UP, person.root.rotation.y)
+
+  // Root position that puts the pelvis of `pose` at `pelvis`, for a person facing `yaw`.
+  const rootFor = (person, pelvis, pose, yaw) => {
+    const offset = person.m[pose].clone().setY(0).applyAxisAngle(UP, yaw)
+    return new THREE.Vector3(pelvis.x - offset.x, 0, pelvis.z - offset.z)
+  }
+
+  const seatOf = (place) =>
+    place.kind === 'desk' ? place.desk.seat : place.kind === 'spot' && place.spot.sit ? place.spot : null
+
+  const settle = (person) => {
+    const { place } = person
+    if (place.kind === 'exit') return remove(person)
+    if (place.kind === 'spot') person.stayUntil = stayEnd(performance.now())
+    const seat = seatOf(place)
+    if (seat) {
+      person.root.position.copy(rootFor(person, seat.pelvis, 'seated', seat.yaw))
+      person.root.rotation.y = seat.yaw
+      person.mode = 'seated'
+      if (place.kind === 'desk') place.desk.chair('seated')
+      fidget(person, true)
+    } else {
+      person.root.position.set(place.spot.x, 0, place.spot.z)
+      person.root.rotation.y = place.spot.yaw
+      person.mode = 'standing'
+      play(person, 'stand_idle')
+    }
+  }
+
+  const fidget = (person, now = false) => {
+    const social = person.place?.kind === 'spot'
+    const pool = social ? SEATED.social : SEATED[person.state] ?? SEATED.working
+    const id = !social && (now || !pool.includes(person.clipId)) ? pool[0] : pool[Math.floor(Math.random() * pool.length)]
+    if (id !== person.clipId || now) play(person, id)
+    person.nextFidget = performance.now() + 12000 + Math.random() * 16000
+  }
+
+  // Ease the root between the standing point in front of a lounge seat and the seat itself while
+  // the clip blends between standing and sitting.
+  const startSettling = (person, from, to, clip, then) => {
+    person.mode = 'settling'
+    person.settle = { from: from.clone(), to, t: 0, then }
+    play(person, clip, { fade: SETTLE_TIME })
+  }
+
+  const stepSettling = (person, dt) => {
+    const s = person.settle
+    s.t = Math.min(1, s.t + dt / SETTLE_TIME)
+    person.root.position.lerpVectors(s.from, s.to, THREE.MathUtils.smoothstep(s.t, 0, 1))
+    if (s.t < 1) return
+    person.settle = null
+    s.then()
+  }
+
+  const finishTransition = (person) => {
+    if (person.mode === 'sitting') return settle(person)
+    if (person.mode === 'rising') {
+      // Hand over from the stand-up pose to walking without moving the pelvis.
+      const pelvis = person.root.position.clone().add(local(person, person.m.standEnd))
+      person.root.position.copy(pelvis.sub(local(person, person.m.walk)))
+      startWalking(person)
+    }
+  }
+
+  // --- movement ----------------------------------------------------------------------------
+
+  const aisleNear = (x) => floor.aisles.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a))
+
+  const route = (from, to) => {
+    const a = aisleNear(from.x)
+    const b = aisleNear(to.x)
+    const points = [new THREE.Vector3(a, 0, from.z)]
+    if (a !== b) {
+      const cross = floor.crossings.reduce((best, z) =>
+        Math.abs(from.z - z) + Math.abs(to.z - z) < Math.abs(from.z - best) + Math.abs(to.z - best) ? z : best,
+      )
+      points.push(new THREE.Vector3(a, 0, cross), new THREE.Vector3(b, 0, cross))
+    }
+    points.push(new THREE.Vector3(b, 0, to.z), new THREE.Vector3(to.x, 0, to.z))
+    return points.filter((p, i) => i === 0 || p.distanceToSquared(points[i - 1]) > 0.01)
+  }
+
+  // Where the root must stand to begin the final move into a place, and the yaw to face.
+  const arrival = (person, place) => {
+    if (place.kind === 'exit') return { at: floor.entrance.clone(), yaw: Math.PI }
+    const seat = seatOf(place)
+    if (seat?.approach) return { at: seat.approach.clone(), yaw: seat.yaw }
+    if (seat) {
+      const root = rootFor(person, seat.pelvis, 'sitEnd', seat.yaw)
+      return { at: root.add(local({ root: { rotation: { y: seat.yaw } } }, person.m.sitStart)), yaw: seat.yaw }
+    }
+    return { at: new THREE.Vector3(place.spot.x, 0, place.spot.z), yaw: place.spot.yaw }
+  }
+
+  const goTo = (person, place) => {
+    // The desk chair makes way: pulled out ready before someone arrives, pushed aside as they
+    // stand up, and slid in under them only once they are lowering onto it.
+    if (person.place?.kind === 'desk' && place.kind !== 'desk') {
+      const rise = person.clips.stand_up.duration
+      person.place.desk.chair('out', person.mode === 'seated' ? { delay: 0.25 * rise, duration: 0.35 * rise } : { duration: 0.6 })
+    }
+    if (place.kind === 'desk') place.desk.chair('ready', { duration: 0.8 })
+    if (person.place?.kind === 'spot') spotOwner.delete(person.place.spot)
+    if (place.kind === 'spot') spotOwner.set(place.spot, person.key)
+    const wasSeated = person.mode === 'seated'
+    const leaving = person.place && seatOf(person.place)
+    person.place = place
+    person.settle = null
+    if (wasSeated && leaving?.approach) {
+      startSettling(person, person.root.position, leaving.approach.clone(), 'stand_idle', () => startWalking(person))
+      return
+    }
+    if (wasSeated) {
+      person.mode = 'rising'
+      play(person, 'stand_up', { once: true, fade: 0.25 })
+      return
+    }
+    startWalking(person)
+  }
+
+  const startWalking = (person) => {
+    const { at } = arrival(person, person.place)
+    const path = floor.route ? floor.route(person.root.position, at) : route(person.root.position, at)
+    if (!path) {
+      if (person.place.kind === 'exit') return remove(person)
+      if (person.place.kind === 'spot') spotOwner.delete(person.place.spot)
+      person.place = null
+      person.mode = 'standing'
+      play(person, 'stand_idle')
+      return
+    }
+    person.path = path
+    person.mode = 'walking'
+    if (person.clipId !== 'walk') play(person, 'walk', { fade: 0.3 })
+  }
+
+  const stepWalking = (person, dt) => {
+    const target = person.path[0]
+    if (!target) return arrive(person)
+    const pos = person.root.position
+    const to = walkDirection.subVectors(target, pos)
+    const distance = to.length()
+    const yaw = Math.atan2(to.x, to.z)
+    turnToward(person, yaw, dt)
+    const step = person.m.walkSpeed * WALK_PACE * dt
+    if (distance <= step) {
+      pos.copy(target)
+      person.path.shift()
+    } else {
+      pos.addScaledVector(to.divideScalar(distance), step)
+    }
+  }
+
+  const turnToward = (person, yaw, dt) => {
+    const r = person.root.rotation
+    const delta = Math.atan2(Math.sin(yaw - r.y), Math.cos(yaw - r.y))
+    r.y += Math.sign(delta) * Math.min(Math.abs(delta), TURN_RATE * dt)
+    return Math.abs(delta) < 0.02
+  }
+
+  const arrive = (person) => {
+    const { place } = person
+    if (place.kind === 'exit') return remove(person)
+    const seat = seatOf(place)
+    if (!seat) return settle(person)
+    person.mode = 'aligning'
+  }
+
+  const stepAligning = (person, dt) => {
+    const seat = seatOf(person.place)
+    if (!turnToward(person, seat.yaw, dt)) return
+    person.root.rotation.y = seat.yaw
+    if (seat.approach) {
+      const clip = SEATED.social[Math.floor(Math.random() * SEATED.social.length)]
+      startSettling(person, person.root.position, rootFor(person, seat.pelvis, 'seated', seat.yaw), clip, () => {
+        person.mode = 'seated'
+        person.stayUntil = stayEnd(performance.now())
+        person.nextFidget = performance.now() + 12000 + Math.random() * 16000
+      })
+      return
+    }
+    person.root.position.copy(rootFor(person, seat.pelvis, 'sitEnd', seat.yaw))
+    if (person.place.kind === 'desk') {
+      const sit = person.clips.sit_down.duration
+      person.place.desk.chair('seated', { delay: 0.42 * sit, duration: 0.33 * sit })
+    }
+    person.mode = 'sitting'
+    play(person, 'sit_down', { once: true, fade: 0.3 })
+  }
+
+  const remove = (person) => {
+    scene.remove(person.root)
+    person.mixer.stopAllAction()
+    person.mixer.uncacheRoot(person.mixer.getRoot())
+    person.root.traverse((object) => {
+      if (object.isSkinnedMesh) object.skeleton.dispose()
+    })
+    person.hit.geometry.dispose()
+    person.hit.material.dispose()
+    usedAvatars.set(person.avatar.name, Math.max(0, (usedAvatars.get(person.avatar.name) ?? 1) - 1))
+    people.delete(person.key)
+  }
+
+  // --- placement ---------------------------------------------------------------------------
+
+  let breaks = BREAKS.relax
+  const stayEnd = (now) => now + (breaks ? breaks.stay[0] + Math.random() * breaks.stay[1] : 0)
+
+  // A free social place for `key`, away from the hangout it is leaving. Hangouts where someone
+  // already is are likelier, so people tend to gather, but some still keep to themselves.
+  const pickSpot = (key, leaving = null) => {
+    const occupied = new Set()
+    for (const [spot, owner] of spotOwner) if (owner !== key) occupied.add(spot.group)
+    const options = floor.spots.filter((spot) =>
+      (!spotOwner.has(spot) || spotOwner.get(spot) === key) && (!leaving || spot.group !== leaving))
+    const weight = (spot) => (occupied.has(spot.group) ? breaks.join : 1)
+    let roll = Math.random() * options.reduce((sum, spot) => sum + weight(spot), 0)
+    return options.find((spot) => (roll -= weight(spot)) < 0) ?? null
+  }
+
+  const desiredPlace = (person, agent) => {
+    if (agent.state === 'done' && breaks) {
+      if (person?.place?.kind === 'spot') return person.place
+      const spot = pickSpot(agent.key)
+      if (spot) return { kind: 'spot', spot }
+    }
+    return { kind: 'desk', desk: agent.desk }
+  }
+
+  // Someone who has spent a while at one hangout may wander over to another.
+  const roam = (person, now) => {
+    person.stayUntil = stayEnd(now)
+    if (!breaks || Math.random() > breaks.move) return
+    const spot = pickSpot(person.key, person.place.spot.group)
+    if (spot) goTo(person, { kind: 'spot', spot })
+  }
+
+  const samePlace = (a, b) => a && b && a.kind === b.kind && a.desk === b.desk && a.spot === b.spot
+
+  return {
+    changeFloor,
+    // 'desk' | 'relax' | 'mingle'; the next sync moves people to match.
+    setBreaks(style) {
+      breaks = BREAKS[style] === undefined ? BREAKS.relax : BREAKS[style]
+    },
+    sync(agents, firstSync) {
+      const keep = new Set()
+      for (const agent of agents) {
+        if (!agent.desk) continue
+        keep.add(agent.key)
+        let person = people.get(agent.key)
+        const stateChanged = person && person.state !== agent.state
+        if (person) person.state = agent.state
+        if (!person) {
+          person = spawn(agent.key)
+          person.state = agent.state
+          const place = desiredPlace(null, agent)
+          if (place.kind === 'spot') spotOwner.set(place.spot, agent.key)
+          if (firstSync) {
+            person.place = place
+            settle(person)
+          } else {
+            person.root.position.copy(floor.entrance)
+            person.root.rotation.y = Math.PI
+            person.place = place
+            if (place.kind === 'desk') place.desk.chair('ready', { duration: 0.8 })
+            startWalking(person)
+          }
+          continue
+        }
+        if (person.leaving) continue
+        const place = desiredPlace(person, agent)
+        if (!samePlace(place, person.place)) goTo(person, place)
+        else if (stateChanged && person.mode === 'seated') fidget(person, true)
+      }
+      for (const person of [...people.values()]) {
+        if (keep.has(person.key) || person.leaving) continue
+        person.leaving = true
+        goTo(person, { kind: 'exit' })
+      }
+    },
+    update(dt) {
+      const now = performance.now()
+      for (const person of people.values()) {
+        if (person.mode === 'walking') stepWalking(person, dt)
+        else if (person.mode === 'aligning') stepAligning(person, dt)
+        else if (person.mode === 'settling') stepSettling(person, dt)
+        else if (person.place?.kind === 'spot' && !person.leaving && now > person.stayUntil &&
+          (person.mode === 'seated' || person.mode === 'standing')) roam(person, now)
+        else if (person.mode === 'seated' && now > person.nextFidget) fidget(person)
+        person.mixer.update(dt)
+      }
+    },
+    head(key) {
+      const person = people.get(key)
+      return person ? person.head.getWorldPosition(headPosition) : null
+    },
+    pick(raycaster) {
+      const hits = raycaster.intersectObjects([...people.values()].map((p) => p.hit))
+      return hits.length ? [...people.values()].find((p) => p.hit === hits[0].object).key : null
+    },
+    dispose() {
+      for (const person of people.values()) remove(person)
+    },
+    get count() {
+      return people.size
+    },
+    // Someone is walking, turning, sitting down or standing up; the office renders smoother then.
+    get moving() {
+      for (const person of people.values()) if (MOVING.has(person.mode)) return true
+      return false
+    },
+  }
+}

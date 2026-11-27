@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three/three.webgpu.js",
+          "three/webgpu": "./vendor/three/three.webgpu.js",
+          "three/tsl": "./vendor/three/three.tsl.js",
+          "three/addons/": "./vendor/three/addons/"
+        }
+      }
+    </script>
+    <style>
+      :root {
+        --working: #6ea8ff;
+        --working-ink: #194b87;
+        --needs: #ffad4d;
+        --done: #8b919b;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #cdd8df;
+        color: #24272c;
+        font: 12px/1.35 var(--orca-font-sans, system-ui, sans-serif);
+        -webkit-font-smoothing: antialiased;
+      }
+      .backdrop {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        background: linear-gradient(180deg, #a9bdce, #dce3e8 29%, #e3e7ea);
+        pointer-events: none;
+      }
+      .backdrop svg,
+      .backdrop img {
+        position: absolute;
+        top: 0;
+        left: 50%;
+        width: clamp(min(95vh, 165vw, 800px), 100%, min(150vh, 1260px));
+        height: min(25vh, 210px);
+        transform: translateX(-50%);
+        color: #3e607e;
+        mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent),
+          linear-gradient(#000 72%, transparent);
+        mask-composite: intersect;
+      }
+      .backdrop img {
+        object-fit: cover;
+        opacity: 0.36;
+      }
+      .backdrop [hidden],
+      .backdrop.skyline-off :is(svg, img) {
+        display: none;
+      }
+      #office {
+        position: absolute;
+        inset: 0;
+      }
+      #office canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        cursor: pointer;
+      }
+      /* Name tags: an avatar, the agent's name and a status, pinned above the head by a stem.
+         The same pills preview in Settings. */
+      .tags {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        /* Keep tag stacking inside the layer, under the control card. */
+        isolation: isolate;
+      }
+      .tag {
+        --hue: 220;
+        --avatar: hsl(var(--hue) 58% 46%);
+        --tag-bg: #fff;
+        --tag-ink: #1d2128;
+        --tag-muted: #6b7280;
+        --tag-chip: rgba(29, 33, 40, 0.07);
+        position: relative;
+        isolation: isolate;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: max-content;
+        padding: 2px 3px 2px 2px;
+        border-radius: 999px;
+        background: var(--tag-bg);
+        box-shadow: 0 0 0 0.5px rgba(20, 24, 30, 0.12), 0 2px 8px rgba(20, 24, 30, 0.18);
+        color: var(--tag-ink);
+        font-size: 11px;
+        line-height: 16px;
+        white-space: nowrap;
+      }
+      .tags .tag {
+        position: absolute;
+        left: 0;
+        top: 0;
+        will-change: transform;
+      }
+      .tag[hidden] {
+        display: none;
+      }
+      .tag-avatar {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: var(--avatar);
+        box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.3);
+        color: #fff;
+        font-size: 10px;
+        font-weight: 800;
+      }
+      .tag-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .tag-line {
+        display: flex;
+        gap: 5px;
+        min-width: 0;
+      }
+      .tag-main {
+        max-width: clamp(60px, 26vw, 150px);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 650;
+      }
+      .tag-sub,
+      .tag-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--tag-muted);
+      }
+      .tag-sub {
+        max-width: clamp(40px, 16vw, 90px);
+      }
+      .tag-sub:empty {
+        display: none;
+      }
+      .tag-title {
+        display: none;
+        max-width: 220px;
+        font-size: 10.5px;
+        line-height: 14px;
+      }
+      .tag.selected {
+        padding-block: 3px;
+        border-radius: 13px;
+        box-shadow: 0 0 0 2px var(--tag-bg), 0 0 0 3.5px var(--avatar), 0 4px 14px rgba(20, 24, 30, 0.25);
+      }
+      .tag.selected .tag-title:not(:empty) {
+        display: block;
+      }
+      .tag-status {
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: 3px;
+        padding: 0 3px;
+        border-radius: 999px;
+        background: var(--tag-chip);
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .tag-status b {
+        padding-right: 3px;
+      }
+      .tag-status b:empty {
+        display: none;
+      }
+      /* Working: a typing indicator instead of a word. */
+      .tag-dots {
+        display: none;
+        gap: 2.5px;
+        padding: 6px 4px;
+      }
+      .tag-dots i {
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: currentColor;
+        animation: typing 1.2s ease-in-out infinite;
+      }
+      .tag-dots i:nth-child(2) {
+        animation-delay: 0.15s;
+      }
+      .tag-dots i:nth-child(3) {
+        animation-delay: 0.3s;
+      }
+      @keyframes typing {
+        0%,
+        60%,
+        100% {
+          opacity: 0.35;
+          transform: none;
+        }
+        30% {
+          opacity: 1;
+          transform: translateY(-2px);
+        }
+      }
+      .tag[data-state='working'] {
+        --tag-bg: #183f78;
+        --tag-ink: #fff;
+        --tag-muted: rgba(255, 255, 255, 0.66);
+        --tag-chip: rgba(255, 255, 255, 0.14);
+      }
+      .tag[data-state='working'] .tag-dots {
+        display: flex;
+        color: #a9d4ff;
+      }
+      .tag[data-state='waiting'] {
+        --tag-bg: #ffb13d;
+        --tag-ink: #2e1d00;
+        --tag-muted: rgba(46, 29, 0, 0.6);
+        --tag-chip: rgba(46, 29, 0, 0.12);
+      }
+      .tag[data-state='blocked'] {
+        --tag-bg: #d64f35;
+        --tag-ink: #fff;
+        --tag-muted: rgba(255, 255, 255, 0.72);
+        --tag-chip: rgba(255, 255, 255, 0.2);
+      }
+      /* Needs you: a soft halo keeps pulsing out of the pill. It animates only transform and
+         opacity, so the compositor runs it without repainting. */
+      .tag[data-state='waiting']::before,
+      .tag[data-state='blocked']::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
+        background: var(--tag-bg);
+        animation: halo 1.8s ease-out infinite;
+      }
+      @keyframes halo {
+        from {
+          transform: scale(1);
+          opacity: 0.6;
+        }
+        to {
+          transform: scale(1.12, 1.6);
+          opacity: 0;
+        }
+      }
+      /* Finished: a quiet grey pill with just the name, no status. */
+      .tag[data-state='done'] {
+        --tag-bg: #f4f5f7;
+        --tag-ink: #394049;
+        --avatar: hsl(var(--hue) 28% 56%);
+        padding-right: 8px;
+        font-size: 10.5px;
+      }
+      .tag[data-state='done'] .tag-status {
+        display: none;
+      }
+      /* The stem from the pill down to the person's head. */
+      .tag-stem {
+        display: none;
+      }
+      .tags .tag-stem {
+        display: block;
+        position: absolute;
+        top: calc(100% - 1px);
+        left: var(--stem-x, 50%);
+        width: 2px;
+        height: var(--stem, 7px);
+        margin-left: -1px;
+        background: var(--tag-bg);
+      }
+      .tags .tag-stem::after {
+        content: '';
+        position: absolute;
+        bottom: -2px;
+        left: -1.5px;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--tag-bg);
+        box-shadow: 0 0 0 1px rgba(20, 24, 30, 0.15);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .tag::before,
+        .tag-dots i {
+          animation: none !important;
+        }
+      }
+      /* Light frosted cards over the office, whatever Orca's theme. */
+      .glass {
+        --orca-muted-foreground: #565e69;
+        --orca-accent: rgba(36, 39, 44, 0.07);
+        background: rgba(255, 255, 255, 0.72);
+        backdrop-filter: blur(14px) saturate(1.2);
+        -webkit-backdrop-filter: blur(14px) saturate(1.2);
+        border: 1px solid rgba(36, 39, 44, 0.08);
+        border-radius: calc(var(--orca-radius, 8px) + 2px);
+        box-shadow: 0 6px 24px rgba(36, 39, 44, 0.08);
+        color: #24272c;
+      }
+      header {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        right: 8px;
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100% - 16px);
+        overflow: hidden;
+      }
+      header .bar {
+        display: flex;
+        align-items: center;
+        flex: none;
+        gap: 10px;
+        padding: 7px 8px 7px 10px;
+      }
+      header .tabs {
+        display: flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 999px;
+        background: rgba(36, 39, 44, 0.06);
+      }
+      header .tabs button {
+        min-height: 24px;
+        padding: 3px 10px;
+        border: 0;
+        border-radius: 999px;
+        background: none;
+        color: var(--orca-muted-foreground);
+        font: inherit;
+        cursor: pointer;
+      }
+      header .tabs button:hover,
+      header .tabs button[aria-expanded='true'] {
+        background: #fff;
+        color: #24272c;
+        box-shadow: 0 1px 3px rgba(36, 39, 44, 0.12);
+      }
+      header :is(button, select, input):focus-visible {
+        outline: 2px solid var(--working-ink);
+        outline-offset: 1px;
+      }
+      header .place {
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        min-width: 0;
+      }
+      header .place small {
+        display: block;
+        font-weight: 400;
+        color: var(--orca-muted-foreground);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      header .counts {
+        margin-left: auto;
+        display: flex;
+        gap: 10px;
+        color: var(--orca-muted-foreground);
+        white-space: nowrap;
+      }
+      header .working-count {
+        color: var(--working-ink);
+        font-weight: 700;
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        margin-right: 5px;
+        vertical-align: 1px;
+        background: var(--done);
+      }
+      .dot.working {
+        background: #3677ca;
+      }
+      .dot.waiting,
+      .dot.blocked {
+        background: var(--needs);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--needs) 22%, transparent);
+      }
+      #detail {
+        position: relative;
+        padding: 10px 34px 10px 12px;
+        border-top: 1px solid rgba(36, 39, 44, 0.08);
+        display: none;
+      }
+      #detail.open {
+        display: block;
+      }
+      #detail .title {
+        font-size: 13px;
+        font-weight: 600;
+        margin-bottom: 4px;
+        overflow-wrap: anywhere;
+      }
+      #detail .meta {
+        color: var(--orca-muted-foreground);
+      }
+      #detail button {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        border: 0;
+        background: none;
+        color: var(--orca-muted-foreground);
+        font: inherit;
+        font-size: 15px;
+        cursor: pointer;
+      }
+      #roster,
+      #settings {
+        overflow: auto;
+        padding: 4px;
+        border-top: 1px solid rgba(36, 39, 44, 0.08);
+      }
+      #settings {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+        align-items: stretch;
+        gap: 8px;
+        padding: 8px;
+      }
+      #settings[hidden],
+      #roster[hidden] {
+        display: none;
+      }
+      .group {
+        display: grid;
+        align-content: start;
+        gap: 8px;
+        min-width: 0;
+        padding: 10px 12px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.6);
+        border: 1px solid rgba(36, 39, 44, 0.06);
+      }
+      .office-group {
+        grid-column: 1 / -1;
+      }
+      .group h3 {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .setting {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        min-height: 28px;
+        font-weight: 600;
+      }
+      label.setting {
+        flex-wrap: nowrap;
+        cursor: pointer;
+      }
+      .setting small,
+      .hint {
+        display: block;
+        margin: 0;
+        color: var(--orca-muted-foreground);
+        font-size: 11px;
+        font-weight: 400;
+      }
+      /* Segmented choices. */
+      .seg {
+        display: inline-flex;
+        flex: none;
+        padding: 2px;
+        border-radius: 999px;
+        background: rgba(36, 39, 44, 0.07);
+      }
+      .seg label {
+        position: relative;
+        display: flex;
+      }
+      .seg input {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
+      }
+      .seg span {
+        padding: 4px 10px;
+        border-radius: 999px;
+        color: var(--orca-muted-foreground);
+        font-weight: 600;
+        white-space: nowrap;
+        transition: background-color 0.15s, color 0.15s;
+      }
+      .seg input:checked + span {
+        background: #fff;
+        color: #24272c;
+        box-shadow: 0 1px 3px rgba(36, 39, 44, 0.16);
+      }
+      .seg input:focus-visible + span {
+        outline: 2px solid var(--working-ink);
+        outline-offset: 1px;
+      }
+      .seg-wide {
+        display: flex;
+      }
+      .seg-wide label {
+        flex: 1;
+      }
+      .seg-wide span {
+        flex: 1;
+        text-align: center;
+      }
+      /* On/off switches. */
+      .switch {
+        appearance: none;
+        position: relative;
+        flex: none;
+        width: 32px;
+        height: 18px;
+        margin: 0;
+        border-radius: 999px;
+        background: rgba(36, 39, 44, 0.22);
+        cursor: pointer;
+        transition: background-color 0.15s;
+      }
+      .switch::before {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 1px 2px rgba(20, 24, 30, 0.25);
+        transition: transform 0.15s;
+      }
+      .switch:checked {
+        background: var(--working-ink);
+      }
+      .switch:checked::before {
+        transform: translateX(14px);
+      }
+      /* Office picker: one postcard per hub, its skyline behind the name. */
+      .hubs {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+        gap: 6px;
+        min-width: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+      }
+      .hub {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        height: 58px;
+        padding: 6px 8px;
+        overflow: hidden;
+        border-radius: 8px;
+        background: #dfe6ea var(--sky) center 62% / cover no-repeat;
+        box-shadow: inset 0 0 0 1px rgba(36, 39, 44, 0.08);
+        cursor: pointer;
+        transition: transform 0.12s, box-shadow 0.12s;
+      }
+      .hub::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(rgba(255, 255, 255, 0) 38%, rgba(255, 255, 255, 0.82) 80%);
+      }
+      .hub input {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        opacity: 0;
+        cursor: inherit;
+      }
+      .hub b,
+      .hub small {
+        position: relative;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .hub b {
+        font-size: 12px;
+      }
+      .hub small {
+        color: var(--orca-muted-foreground);
+        font-size: 10.5px;
+      }
+      .hub:hover {
+        transform: translateY(-1px);
+        box-shadow: inset 0 0 0 1px rgba(36, 39, 44, 0.16), 0 3px 8px rgba(36, 39, 44, 0.1);
+      }
+      .hub:has(input:checked) {
+        box-shadow: inset 0 0 0 2px var(--working-ink);
+      }
+      .hub:has(input:focus-visible) {
+        outline: 2px solid var(--working-ink);
+        outline-offset: 2px;
+      }
+      .hubs:disabled .hub {
+        opacity: 0.6;
+        cursor: progress;
+      }
+      .tag-preview {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 9px 8px;
+        border-radius: 8px;
+        background: linear-gradient(#cdd8df, #e3e8eb);
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      #roster .row {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 2px 8px;
+        width: 100%;
+        padding: 6px 8px;
+        border: 0;
+        border-radius: var(--orca-radius, 8px);
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      #roster .row:hover {
+        background: color-mix(in srgb, var(--orca-accent, #333) 70%, transparent);
+      }
+      #roster .row.selected {
+        background: var(--orca-accent, #333);
+      }
+      #roster .row .dot {
+        grid-row: span 2;
+        margin: 0;
+      }
+      #roster .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #roster .row-status {
+        grid-column: 3;
+        justify-self: end;
+        color: var(--orca-muted-foreground);
+        font-size: 11px;
+        font-weight: 600;
+      }
+      #roster .row-status.working {
+        color: var(--working-ink);
+      }
+      #roster .sub {
+        grid-column: 2;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--orca-muted-foreground);
+      }
+      #roster .desk {
+        grid-column: 3;
+        justify-self: end;
+        color: var(--orca-muted-foreground);
+        font-variant-numeric: tabular-nums;
+      }
+      #roster .empty {
+        padding: 10px;
+        color: var(--orca-muted-foreground);
+      }
+      #status {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: #8a8e95;
+        pointer-events: none;
+      }
+      @media (max-width: 440px) {
+        header .bar {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 5px 8px;
+        }
+        header .counts {
+          grid-row: 2;
+          grid-column: 1 / -1;
+          flex-wrap: wrap;
+          gap: 2px 10px;
+          margin: 0;
+        }
+      }
+      @media (pointer: coarse) {
+        header .tabs button,
+        .seg span,
+        label.setting,
+        #roster .row {
+          min-height: 44px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="backdrop" id="backdrop" aria-hidden="true">
+      <svg id="nyc-backdrop" viewBox="0 0 1200 300" preserveAspectRatio="none">
+        <path opacity=".09" fill="currentColor" d="M0 188h54v-23h67v-18h112v29h29v-55h104v18h64v67h53v-58h98v-31h118v19h52v51h64v-30h83v-35h109v32h55v29h68v-48h70v165H0Z" />
+        <g opacity=".18" fill="currentColor">
+          <path d="M0 222h36v-17h146v9h58v-59h17v-9h119v9h17v89h44v-29h126v-25h154v32h47v-52h28v-27h26v-30h14V80h11V41h4v39h11v33h14v30h26v27h28v51h78v-18h109v-21h59v130H0Z" />
+          <path d="M293 147v-21h5v21m33 0v-21h5v21m-43-19V98l22-13 21 13v30ZM475 216v-17h34v17m468-5v-22h20v22M139 206v-27h10v27m915-12v-34h11v34" />
+        </g>
+        <path opacity=".12" fill="currentColor" d="M256 177h120v4H256Zm524 11h159v4H780Zm-331 49h116v4H449Zm131-26h123v4H580ZM277 196h13v24h-13Zm34 0h13v24h-13Zm34 0h13v24h-13Zm457 9h14v24h-14Zm36 0h14v24h-14Zm36 0h14v24h-14Zm36 0h14v24h-14ZM599 231h13v24h-13Zm37 0h13v24h-13Zm37 0h13v24h-13Z" />
+      </svg>
+      <img id="hub-backdrop" alt="" hidden />
+    </div>
+    <div id="office"></div>
+    <div id="status">Opening the office…</div>
+    <header class="glass">
+      <div class="bar">
+        <div class="place">Agent Headquarters<small id="office-location">New York</small></div>
+        <div class="counts" id="counts"></div>
+        <div class="tabs">
+          <button type="button" id="tab-agents" aria-controls="roster" aria-expanded="false">Agents</button>
+          <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
+        </div>
+      </div>
+      <nav id="roster" aria-labelledby="tab-agents" hidden></nav>
+      <form id="settings" aria-labelledby="tab-settings" hidden>
+        <section class="group office-group">
+          <h3>Office</h3>
+          <fieldset class="hubs" id="hubs" disabled>
+            <legend class="sr-only">Tech hub</legend>
+          </fieldset>
+          <p class="hint" id="hub-details" aria-live="polite"></p>
+        </section>
+        <section class="group">
+          <h3>Name tags</h3>
+          <div class="setting">
+            <span id="tags-label">Show tags for</span>
+            <div class="seg" role="radiogroup" aria-labelledby="tags-label">
+              <label><input type="radio" name="tags" value="all" /><span>Everyone</span></label>
+              <label><input type="radio" name="tags" value="active" /><span>Busy</span></label>
+              <label><input type="radio" name="tags" value="off" /><span>No one</span></label>
+            </div>
+          </div>
+          <div class="setting">
+            <span id="tag-label-label">Tag shows</span>
+            <div class="seg" role="radiogroup" aria-labelledby="tag-label-label">
+              <label><input type="radio" name="tagLabel" value="agent" /><span>Agent</span></label>
+              <label><input type="radio" name="tagLabel" value="task" /><span>Task</span></label>
+              <label><input type="radio" name="tagLabel" value="project" /><span>Project</span></label>
+            </div>
+          </div>
+          <div class="tag-preview" id="tag-preview" aria-hidden="true"></div>
+        </section>
+        <section class="group">
+          <h3>When an agent finishes</h3>
+          <div class="seg seg-wide" role="radiogroup" aria-label="When an agent finishes">
+            <label><input type="radio" name="breaks" value="desk" /><span>At desk</span></label>
+            <label><input type="radio" name="breaks" value="relax" /><span>On a break</span></label>
+            <label><input type="radio" name="breaks" value="mingle" /><span>Mingle</span></label>
+          </div>
+          <p class="hint" id="breaks-hint" aria-live="polite"></p>
+        </section>
+        <section class="group">
+          <h3>View</h3>
+          <div class="setting">
+            <span id="camera-label">Camera</span>
+            <div class="seg" role="radiogroup" aria-labelledby="camera-label">
+              <label><input type="radio" name="camera" value="auto" /><span>Auto</span></label>
+              <label><input type="radio" name="camera" value="isometric" /><span>Angled</span></label>
+              <label><input type="radio" name="camera" value="overhead" /><span>Top-down</span></label>
+            </div>
+          </div>
+          <label class="setting">
+            <span>City skyline<small>The hub's skyline above the building.</small></span>
+            <input class="switch" type="checkbox" name="city" />
+          </label>
+          <label class="setting">
+            <span>Battery saver<small>Half the frame rate and lighter shading.</small></span>
+            <input class="switch" type="checkbox" name="saver" />
+          </label>
+        </section>
+      </form>
+      <section id="detail" aria-live="polite"></section>
+    </header>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

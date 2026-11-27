@@ -1,0 +1,880 @@
+// The office: a Manhattan loft floor built and lit in Blender (tools/build_office.py), seen
+// isometrically with the ceiling and the two near walls cut away; one desk and one person per agent.
+//
+// createOffice(host, { onPick }) renders into `host` and resolves once the office is built:
+//   setAgents(agents)  seats agents ({ key, state, workspace }) at desks; a desk keeps its agent for
+//                      life; each person carries a name tag
+//   deskOf(key)        the desk number (1-based) an agent sits at, or null
+//   select(key|null)   brings that agent's name tag forward and shows its task
+//   setOptions(o)      tags ('all' | 'active' | 'off'), tagLabel ('agent' | 'task' | 'project'),
+//                      breaks ('desk' | 'relax' | 'mingle'), camera, city and saver; any subset
+//   setHub(hub)       swaps the interior and window view without rebuilding the live cast
+//   dispose()
+// onPick(key|null) fires when a person or desk (or empty floor) is clicked.
+//
+// The room's light is baked: room.glb carries a second UV set for lightmap.jpg, which holds
+// irradiance / LIGHTMAP_SCALE. Baked surfaces take no live lights; people, chairs, plants and the
+// desk lamps do.
+
+import * as THREE from 'three/webgpu'
+import { pass, mrt, output, emissive, normalView, screenUV, builtinAOContext, vec4 } from 'three/tsl'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { ao } from 'three/addons/tsl/display/GTAONode.js'
+import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { loadCast, createCast } from './people.js'
+import { createTag, tagText } from './tags.js'
+
+const LIGHTMAP_SCALE = 4 // must match tools/build_office.py
+const BAKED_EXPOSURE = 2 ** 0.4 // Blender's view exposure (EXPOSURE stops in build_office.py)
+// More end-on in narrow tabs so the floor can fill the width without hiding the lounge.
+const WIDE_VIEW = new THREE.Vector3(-1, 1, 1).normalize()
+const NARROW_VIEW = new THREE.Vector3(-2, 2.25, 1).normalize()
+// Align the long dimension of the floor with the tab on very tall panels.
+const SLIM_VIEW = new THREE.Vector3(-1, 2.65, 0.025).normalize()
+const VIEW_DISTANCE = 60
+const FRAME_TOP = 90 // CSS px below the controls when there is no skyline
+const CITY_FRAME_TOP = 160
+const MAX_EXTRA_STOREYS = 24
+const FRAME_GUTTER = 8 // CSS px below the building when height limits the fit
+// Task chair poses in desk space (+x toward the screens). People walk in to sit from behind and
+// a little to -z, and stand up toward +z, so the chair waits on +z ('ready') and is pushed off
+// to -z ('out') when they leave.
+const CHAIR = (seatX) => ({
+  tucked: { x: -0.6, z: 0, turn: 0 },
+  seated: { x: seatX + 0.03, z: 0.05, turn: 0 },
+  ready: { x: -1.0, z: 0.55, turn: 0.45 },
+  out: { x: -1.0, z: -0.5, turn: -0.45 },
+})
+const LOOK = {
+  working: { screen: 1.25, tint: 0xffffff, spill: 0.32, lamp: 0 },
+  waiting: { screen: 0.5, tint: 0xffe2bd, spill: 0.12, lamp: 1 },
+  blocked: { screen: 0.5, tint: 0xffd0b0, spill: 0.12, lamp: 1, pulse: true },
+  done: { screen: 0.16, tint: 0xb8c6d6, spill: 0, lamp: 0 },
+  empty: { screen: 0, tint: 0x000000, spill: 0, lamp: 0 },
+}
+
+const vec = (a) => new THREE.Vector3(...a)
+const asSpot = (s) => {
+  if (!s.sit) return s
+  const approach = s.approach && new THREE.Vector3(s.approach[0], 0, s.approach[1])
+  return { ...s, pelvis: vec(s.pelvis), approach }
+}
+
+export async function createOffice(host, { onPick }) {
+  const layout = await (await fetch('./assets/office/layout.json')).json()
+  const newYorkFloor = {
+    entrance: vec(layout.floor.entrance),
+    aisles: layout.floor.aisles,
+    crossings: layout.floor.crossings,
+    spots: layout.floor.spots.map(asSpot),
+  }
+  const newYorkDesks = layout.benches.rows.flatMap((z) => layout.benches.xs.map((x) => ({ x, z, yaw: Math.PI })))
+
+  const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: true })
+  await renderer.init()
+  renderer.setClearColor(0x000000, 0)
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
+  renderer.setSize(host.clientWidth, host.clientHeight, false) // CSS owns the canvas display size
+  renderer.toneMapping = THREE.AgXToneMapping
+  renderer.toneMappingExposure = BAKED_EXPOSURE
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFShadowMap
+  host.appendChild(renderer.domElement)
+
+  const scene = new THREE.Scene()
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  const environment = new RoomEnvironment()
+  const environmentTarget = pmrem.fromScene(environment, 0.04)
+  scene.environment = environmentTarget.texture
+  environment.dispose()
+  pmrem.dispose()
+  scene.environmentIntensity = 0.5
+
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, VIEW_DISTANCE * 3)
+
+  const kit = await loadKit(renderer, layout)
+  const newYork = new THREE.Group()
+  newYork.add(kit.room, kit.surround, kit.props)
+  buildOutside(newYork, kit, layout)
+  buildMeetingGlass(newYork, layout)
+  const storeyHeight = -layout.room.facadeBottom
+  const newYorkFacade = extendFacade(kit.surround, storeyHeight)
+  let extraStoreys = 0
+  scene.add(newYork)
+  const sun = buildLight(scene, layout)
+  let activeInterior = null
+  let hubRequest = 0
+  const setHub = async ({ id, skyline }) => {
+    const request = ++hubRequest
+    let next = null
+    if (skyline) {
+      const [{ buildHubInterior }, image] = await Promise.all([
+        import('./hub-interior.js'),
+        new THREE.ImageLoader().loadAsync(skyline),
+      ])
+      if (request !== hubRequest) return
+      const interior = buildHubInterior(id, layout, kit.chair)
+      const windows = buildHubWindows(interior.group, layout.room, interior.windows, image, kit.glass)
+      const facade = extendFacade(interior.facade, storeyHeight)
+      next = {
+        group: interior.group,
+        desks: interior.desks,
+        facade,
+        floor: {
+          entrance: newYorkFloor.entrance,
+          route: interior.route,
+          spots: interior.spots.map(asSpot),
+        },
+        dispose() {
+          facade.dispose()
+          windows()
+          interior.dispose()
+        },
+      }
+    }
+    if (activeInterior) {
+      scene.remove(activeInterior.group)
+      activeInterior.dispose()
+    }
+    activeInterior = next
+    newYork.visible = !next
+    if (next) scene.add(next.group)
+    const facade = next?.facade ?? newYorkFacade
+    facade.show(extraStoreys)
+    const poses = next?.desks ?? newYorkDesks
+    for (let i = 0; i < desks.length; i++) desks[i].setPose(poses[i])
+    cast.changeFloor(next?.floor ?? newYorkFloor, castRoster)
+    sun.shadow.needsUpdate = true
+    placeTags()
+  }
+  const desks = newYorkDesks.map((pose, index) => buildDesk(scene, kit, layout.desk, pose, index))
+  const castKit = await loadCast(kit.gltf)
+  const cast = createCast(scene, castKit, newYorkFloor)
+  let castRoster = new Map()
+  // Baked surfaces already hold their light; live lights would light them twice.
+  const unlit = renderer.lighting.createNode([])
+  for (const baked of [kit.room, kit.surround]) {
+    baked.traverse((o) => {
+      if (o.isMesh) for (const m of [o.material].flat()) m.lightsNode = unlit
+    })
+  }
+
+  let pipeline = buildPipeline(renderer, scene, camera, true)
+
+  // Name tags: one pill per agent, pinned above the head every frame by a thin stem. When pills
+  // would overlap, the less urgent ones rise above the others on longer stems: the selected
+  // agent and anyone who needs you stay closest to their heads.
+  const tagLayer = document.createElement('div')
+  tagLayer.className = 'tags'
+  host.appendChild(tagLayer)
+  const tags = new Map() // key -> { tag, agent, w, h }
+  let tagMode = 'all'
+  let tagLabel = 'agent'
+  let selectedKey = null
+  const URGENCY = { blocked: 1, waiting: 1, working: 2, done: 3 }
+  const STEM = 7 // px from the head to the bottom of an unmoved pill
+  const entryOf = new WeakMap() // tag element -> entry, for size updates
+  const sizes = new ResizeObserver((entries) => {
+    for (const { target, borderBoxSize: [box] } of entries) {
+      const entry = entryOf.get(target)
+      if (entry) (entry.w = box.inlineSize), (entry.h = box.blockSize)
+    }
+  })
+  const viewOf = ({ agent }) => {
+    const [main, sub] = tagText(agent, tagLabel)
+    return { state: agent.state, kind: agent.kind, label: agent.label, main, sub, title: agent.title }
+  }
+  const syncTags = (agents) => {
+    for (const [key, entry] of tags) {
+      if (agents.some((a) => a.key === key)) continue
+      sizes.unobserve(entry.tag.el)
+      entry.tag.el.remove()
+      tags.delete(key)
+    }
+    for (const agent of agents) {
+      let entry = tags.get(agent.key)
+      if (!entry) {
+        entry = { tag: createTag(), w: 0, h: 0 }
+        entryOf.set(entry.tag.el, entry)
+        tagLayer.appendChild(entry.tag.el)
+        sizes.observe(entry.tag.el)
+        tags.set(agent.key, entry)
+      }
+      entry.agent = agent
+      entry.tag.el.classList.toggle('selected', agent.key === selectedKey)
+      entry.tag.set(viewOf(entry))
+    }
+  }
+  const anchor = new THREE.Vector3()
+  const placeTags = () => {
+    // The host's size as last fitted; reading clientWidth here would force a layout every frame.
+    const w = framedWidth
+    const h = framedHeight
+    const shown = []
+    for (const [key, entry] of tags) {
+      const { el } = entry.tag
+      const head = cast.head(key)
+      const p = head && anchor.copy(head).setY(head.y + 0.24).project(camera)
+      const visible = Boolean(p) && !(tagMode === 'active' && entry.agent.state === 'done') && p.z <= 1 && Math.abs(p.x) <= 1.2 && Math.abs(p.y) <= 1.2
+      if (el.hidden === visible) el.hidden = !visible
+      if (!visible) continue
+      if (!entry.w) (entry.w = el.offsetWidth), (entry.h = el.offsetHeight)
+      const rank = key === selectedKey ? 0 : URGENCY[entry.agent.state] ?? 3
+      shown.push({ entry, rank, x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h })
+    }
+    // Most urgent first, then nearest the bottom of the view; each later pill steps up past any
+    // pill already placed that it would cover.
+    shown.sort((a, b) => a.rank - b.rank || b.y - a.y)
+    const placed = []
+    for (const item of shown) {
+      const { entry, x, y } = item
+      const left = Math.min(Math.max(4, x - entry.w / 2), w - 4 - entry.w)
+      let top = y - STEM - entry.h
+      for (let moved = true; moved; ) {
+        moved = false
+        for (const other of placed) {
+          if (left < other.left + other.w + 3 && left + entry.w + 3 > other.left && top < other.top + other.h + 2 && top + entry.h + 2 > other.top) {
+            top = other.top - entry.h - 3
+            moved = true
+          }
+        }
+      }
+      placed.push({ left, top, w: entry.w, h: entry.h })
+      // Write to the DOM only when the pill actually moved, so idle frames cost no style work.
+      const place = `${Math.round(left)},${Math.round(top)},${Math.round(y - top - entry.h)},${Math.round(x - left)},${item.rank}`
+      if (place === entry.place) continue
+      entry.place = place
+      const { style } = entry.tag.el
+      style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
+      style.setProperty('--stem', `${Math.round(y - top - entry.h)}px`)
+      style.setProperty('--stem-x', `${Math.round(x - left)}px`)
+      style.zIndex = String(10 - item.rank)
+    }
+  }
+
+  // Desk assignment: an agent keeps its desk; new agents take the first free desk.
+  const seatOf = new Map()
+  let agentsByKey = new Map()
+  let synced = false
+  const setAgents = (agents) => {
+    agentsByKey = new Map(agents.map((a) => [a.key, a]))
+    for (const [key, desk] of seatOf) {
+      if (agentsByKey.has(key)) continue
+      seatOf.delete(key)
+      desk.agent = null
+    }
+    for (const agent of agents) {
+      if (seatOf.has(agent.key)) continue
+      const free = desks.find((d) => !d.agent)
+      if (!free) continue
+      free.agent = agent.key
+      seatOf.set(agent.key, free)
+    }
+    desks.forEach((desk) => desk.show(desk.agent ? agentsByKey.get(desk.agent).state : 'empty'))
+    // People are placed on the first sync and walk for every change after it.
+    castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null }]))
+    cast.sync(castRoster.values(), !synced)
+    synced = true
+    syncTags(agents)
+  }
+
+  // Fit the occupied floor at every width; only the outer edges of the brick facade can bleed.
+  let fps = 30
+  const { left, right, front, back, height: wallHeight, facadeBottom } = layout.room
+  const screenRight = new THREE.Vector3()
+  const screenUp = new THREE.Vector3()
+  const corner = new THREE.Vector3()
+  let framedWidth = 0
+  let framedHeight = 0
+  let cameraMode = 'auto'
+  let city = true
+  let framedCamera
+  let framedCity
+  const fit = () => {
+    const w = Math.max(host.clientWidth, 1)
+    const h = Math.max(host.clientHeight, 1)
+    const resized = w !== framedWidth || h !== framedHeight
+    if (!resized && cameraMode === framedCamera && city === framedCity) return
+    framedCamera = cameraMode
+    framedCity = city
+    framedWidth = w
+    framedHeight = h
+    const aspect = w / h
+    if (cameraMode === 'isometric') camera.position.copy(WIDE_VIEW)
+    else if (cameraMode === 'overhead') camera.position.copy(SLIM_VIEW)
+    else if (aspect < 0.8) {
+      const slim = 1 - THREE.MathUtils.smoothstep(aspect, 0.58, 0.8)
+      camera.position.lerpVectors(NARROW_VIEW, SLIM_VIEW, slim)
+    } else {
+      const wide = THREE.MathUtils.smoothstep(aspect, 0.8, 1.15)
+      camera.position.lerpVectors(NARROW_VIEW, WIDE_VIEW, wide)
+    }
+    camera.position.setLength(VIEW_DISTANCE)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld()
+    screenRight.setFromMatrixColumn(camera.matrixWorld, 0)
+    screenUp.setFromMatrixColumn(camera.matrixWorld, 1)
+    const topEdge = corner.set(right + 0.2, wallHeight, back - 0.2).dot(screenUp)
+    const bottomEdge = corner.set(left - 0.53, facadeBottom, front + 0.53).dot(screenUp)
+    const leftEdge = corner.set(layout.kitchen.x0 - 0.12, 0, back).dot(screenRight)
+    const rightEdge = corner.set(right + 0.2, 0, front - 0.5).dot(screenRight)
+    const frameWidth = rightEdge - leftEdge
+    const frameHeight = topEdge - bottomEdge
+    const topInset = Math.min(city ? Math.max(FRAME_TOP, Math.min(CITY_FRAME_TOP, 0.195 * h)) : FRAME_TOP, h / 2)
+    const gutter = Math.min(FRAME_GUTTER, w / 4, h / 4)
+    const scale = Math.min((w - gutter) / frameWidth, (h - topInset - gutter) / frameHeight)
+    if (resized) renderer.setSize(w, h, false)
+    const height = h / scale
+    camera.position
+      .addScaledVector(screenRight, (leftEdge + rightEdge + gutter / scale) / 2)
+      .addScaledVector(screenUp, topEdge + (topInset - h / 2) / scale)
+    camera.top = height / 2
+    camera.bottom = -camera.top
+    camera.right = w / (2 * scale)
+    camera.left = -camera.right
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    // Size for the highest projected end of the facade, not just the point nearest the camera.
+    // Its final row continues out of the viewport rather than leaving a floating corner.
+    const facadeEnds = Math.max(
+      corner.set(right + 0.2, facadeBottom, front + 0.5).dot(screenUp),
+      corner.set(left - 0.5, facadeBottom, back - 0.2).dot(screenUp),
+    )
+    const visibleBottom = topEdge - (h - topInset) / scale
+    extraStoreys = THREE.MathUtils.clamp(Math.ceil((facadeEnds - visibleBottom) / (screenUp.y * storeyHeight)), 0, MAX_EXTRA_STOREYS)
+    const facade = activeInterior?.facade ?? newYorkFacade
+    facade.show(extraStoreys)
+    // Resizing clears the drawing buffer; repaint before the next throttled animation frame.
+    placeTags()
+    pipeline.render()
+  }
+
+  // Picking: people first, then desks.
+  const raycaster = new THREE.Raycaster()
+  const pointer = new THREE.Vector2()
+  let down = null
+  renderer.domElement.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }))
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return
+    const rect = renderer.domElement.getBoundingClientRect()
+    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
+    raycaster.setFromCamera(pointer, camera)
+    const person = cast.pick(raycaster)
+    if (person) return onPick(person)
+    const hit = raycaster.intersectObjects(desks.map((d) => d.hit))[0]
+    onPick(hit ? desks.find((d) => d.hit === hit.object).agent : null)
+  })
+
+  // People always breathe and fidget, so the office renders continuously, but only as fast as
+  // the motion needs: 30 fps while someone walks, sits or stands, 15 fps while everyone just
+  // idles in place. Battery saver halves both. Idle bodies barely move their shadows, so the
+  // shadow map is then redrawn on every third frame only.
+  let last = performance.now()
+  let pending = 0
+  let idleFrames = 0
+  renderer.setAnimationLoop((now) => {
+    pending += Math.min(0.1, (now - last) / 1000)
+    last = now
+    const moving = cast.moving
+    // A few ms of slack, so the cap lands on whole display frames instead of skipping one more.
+    if (pending < 1 / (moving ? fps : fps / 2) - 0.004) return
+    const dt = pending
+    pending = 0
+    cast.update(dt)
+    for (const desk of desks) desk.tick(now)
+    placeTags()
+    idleFrames = moving ? 0 : idleFrames + 1
+    if (idleFrames % 3 === 0) sun.shadow.needsUpdate = true
+    pipeline.render()
+  })
+
+  const resize = new ResizeObserver(fit)
+  resize.observe(host)
+  fit()
+
+  return {
+    setAgents,
+    deskOf: (key) => (seatOf.has(key) ? desks.indexOf(seatOf.get(key)) + 1 : null),
+    setHub,
+    select(key) {
+      selectedKey = key
+      for (const [k, entry] of tags) entry.tag.el.classList.toggle('selected', k === key)
+    },
+    capacity: desks.length,
+    setOptions(o) {
+      if ('tags' in o) {
+        tagMode = o.tags
+        tagLayer.hidden = tagMode === 'off'
+      }
+      if ('tagLabel' in o) {
+        tagLabel = o.tagLabel
+        for (const entry of tags.values()) entry.tag.set(viewOf(entry))
+      }
+      if ('breaks' in o) {
+        cast.setBreaks(o.breaks)
+        if (synced) cast.sync(castRoster.values(), false)
+      }
+      if ('camera' in o) cameraMode = o.camera
+      if ('city' in o) city = o.city
+      fit()
+      if ('saver' in o && (o.saver ? 15 : 30) !== fps) {
+        fps = o.saver ? 15 : 30
+        pipeline.dispose()
+        pipeline = buildPipeline(renderer, scene, camera, !o.saver)
+        pipeline.render()
+      }
+    },
+    dispose() {
+      renderer.setAnimationLoop(null)
+      resize.disconnect()
+      sizes.disconnect()
+      ++hubRequest
+      cast.dispose()
+      if (activeInterior) {
+        scene.remove(activeInterior.group)
+        activeInterior.dispose()
+      }
+      newYorkFacade.dispose()
+      pipeline.dispose()
+      const geometries = new Set()
+      const materials = new Set()
+      const textures = new Set([kit.sky, kit.glow, ...kit.screens])
+      for (const root of [scene, kit.chair, ...castKit.avatars.map((avatar) => avatar.scene)]) {
+        root.traverse((object) => {
+          if (object.geometry) geometries.add(object.geometry)
+          if (object.material) {
+            for (const material of [object.material].flat()) materials.add(material)
+          }
+          if (object.isInstancedMesh) object.dispose()
+          if (object.isSkinnedMesh) object.skeleton.dispose()
+        })
+      }
+      for (const material of materials) {
+        for (const value of Object.values(material)) if (value?.isTexture) textures.add(value)
+        material.dispose()
+      }
+      for (const geometry of geometries) geometry.dispose()
+      for (const texture of textures) texture.dispose()
+      environmentTarget.dispose()
+      renderer.dispose()
+      renderer.domElement.remove()
+      tagLayer.remove()
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assets
+
+async function loadKit(renderer, layout) {
+  const textures = new THREE.TextureLoader()
+  const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  const anisotropy = renderer.getMaxAnisotropy()
+  const model = async (path, shadows = true) => {
+    const { scene } = await gltf.loadAsync(path)
+    scene.traverse((o) => {
+      if (o.isMesh) o.castShadow = o.receiveShadow = shadows
+    })
+    return scene
+  }
+  const [room, surround, props, chair, lightmap, surroundLightmap, sky] = await Promise.all([
+    model('./assets/office/room.glb', false),
+    model('./assets/office/surround.glb', false),
+    model('./assets/office/props.glb'),
+    model('./assets/models/task_chair.glb'),
+    textures.loadAsync('./assets/office/lightmap.jpg'),
+    textures.loadAsync('./assets/office/surround_lightmap.jpg'),
+    textures.loadAsync('./assets/sky/dumbo_washington_street.jpg'),
+  ])
+  // Each baked group's lightmap rides its second UV set, in glTF's orientation.
+  const bakeLit = (group, map) => {
+    map.channel = 1
+    map.flipY = false
+    map.colorSpace = THREE.SRGBColorSpace
+    group.traverse((o) => {
+      if (!o.isMesh) return
+      for (const m of [o.material].flat()) {
+        m.lightMap = map
+        m.lightMapIntensity = LIGHTMAP_SCALE * Math.PI
+        m.envMapIntensity = 0.35
+        if (m.map) m.map.anisotropy = anisotropy
+      }
+    })
+  }
+  bakeLit(room, lightmap)
+  bakeLit(surround, surroundLightmap)
+  sky.colorSpace = THREE.SRGBColorSpace
+  sky.anisotropy = anisotropy
+  return {
+    gltf,
+    room,
+    surround,
+    props,
+    chair,
+    sky,
+    screens: [0, 1, 2].map((seed) => screenTexture(seed, anisotropy)),
+    glow: glowTexture(),
+    deskSignal: {
+      geometry: new THREE.BoxGeometry(0.033, 0.016, 1.24),
+      material: new THREE.MeshStandardMaterial({ color: 0x2e8aff, emissive: 0x2070ef, emissiveIntensity: 1.6 }),
+    },
+    glass: new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, transparent: true, opacity: 0.1, depthWrite: false }),
+  }
+}
+
+// An editor and terminal with no readable text: blocks of syntax colour, as a screen reads from
+// a few metres away.
+function screenTexture(seed, anisotropy) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 1024
+  canvas.height = 576
+  const g = canvas.getContext('2d')
+  let s = seed * 9301 + 49297
+  const rand = () => ((s = (s * 9301 + 49297) % 233280) / 233280)
+  g.fillStyle = '#16181d'
+  g.fillRect(0, 0, 1024, 576)
+  g.fillStyle = '#1d2027'
+  g.fillRect(0, 0, 190, 576)
+  g.fillStyle = '#101216'
+  g.fillRect(190, 400, 834, 176)
+  const palette = ['#7aa2f7', '#9ece6a', '#e0af68', '#bb9af7', '#c0caf5', '#7dcfff', '#c0caf5']
+  for (let y = 28; y < 390; y += 17) {
+    let x = 214 + Math.floor(rand() * 4) * 22
+    const words = 1 + Math.floor(rand() * 6)
+    for (let i = 0; i < words && x < 980; i++) {
+      const w = 18 + rand() * 90
+      g.fillStyle = palette[Math.floor(rand() * palette.length)]
+      g.globalAlpha = 0.85
+      g.fillRect(x, y, w, 7)
+      x += w + 9
+    }
+  }
+  g.globalAlpha = 0.6
+  for (let y = 26; y < 560; y += 22) {
+    g.fillStyle = '#5a6072'
+    g.fillRect(22, y, 50 + rand() * 100, 7)
+  }
+  for (let y = 420; y < 560; y += 16) {
+    g.fillStyle = rand() > 0.8 ? '#9ece6a' : '#a9b1d6'
+    g.fillRect(212, y, 120 + rand() * 520, 6)
+  }
+  g.globalAlpha = 1
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = anisotropy
+  return texture
+}
+
+function glowTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const g = canvas.getContext('2d')
+  const gradient = g.createRadialGradient(64, 64, 0, 64, 64, 64)
+  gradient.addColorStop(0, 'rgba(255,255,255,1)')
+  gradient.addColorStop(0.35, 'rgba(255,255,255,0.45)')
+  gradient.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = gradient
+  g.fillRect(0, 0, 128, 128)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+// ---------------------------------------------------------------------------------------------
+// Building
+
+// Repeat the authored bay downward only where visible. Copies share the source textures and
+// geometry; instanced copies own just their per-storey instance buffers.
+function extendFacade(source, storeyHeight) {
+  const copies = []
+  return {
+    show(count) {
+      while (copies.length < count) {
+        const storey = source.clone(true)
+        storey.name = `Facade below office ${copies.length + 1}`
+        storey.position.y -= (copies.length + 1) * storeyHeight
+        source.parent.add(storey)
+        copies.push(storey)
+      }
+      for (let i = 0; i < copies.length; i++) copies[i].visible = i < count
+    },
+    dispose() {
+      for (const storey of copies) {
+        storey.removeFromParent()
+        storey.traverse((mesh) => {
+          if (mesh.isInstancedMesh) mesh.dispose()
+        })
+      }
+      copies.length = 0
+    },
+  }
+}
+
+// Glass in the loft windows and the street beyond them. Outside: DUMBO, Washington Street's brick
+// warehouses with the Manhattan Bridge between them, one photo on a plane just outside the street
+// wall, sized so that from the camera it only ever shows through the windows, never above the
+// wall or below the floor.
+function buildOutside(scene, kit, layout) {
+  const { right, front, back } = layout.room
+  const { centres, width: winWidth, sill, head } = layout.windows
+  const tall = head - sill
+  for (const z of centres) {
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(winWidth, tall), kit.glass)
+    glass.rotation.y = -Math.PI / 2
+    glass.position.set(right + 0.1, sill + tall / 2, z)
+    scene.add(glass)
+  }
+
+  const OUT = 0.5 // metres beyond the inner face of the street wall
+  const span = { y0: -0.25, y1: 2.45, z0: back, z1: front - 0.5 } // stops short of the open front end
+  const w = span.z1 - span.z0
+  const h = span.y1 - span.y0
+  // Centre the bridge tower in the third bay; crop above the street to read as a loft view.
+  const view = kit.sky.clone()
+  const du = 0.86
+  const dv = (h * du * (kit.sky.image.width / kit.sky.image.height)) / w
+  view.repeat.set(du, dv)
+  view.offset.set(0.145, 0.463)
+  view.needsUpdate = true
+  const street = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: view, toneMapped: false }))
+  street.rotation.y = -Math.PI / 2
+  street.position.set(right + OUT, (span.y0 + span.y1) / 2, (span.z0 + span.z1) / 2)
+  scene.add(street)
+}
+
+// The same city art used in the DOM, sliced into the actual street-facing window bays.
+function buildHubWindows(group, room, windows, image, glass) {
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width
+  canvas.height = image.height
+  const ctx = canvas.getContext('2d')
+  const sky = ctx.createLinearGradient(0, 0, 0, canvas.height)
+  sky.addColorStop(0, '#a9c4d9')
+  sky.addColorStop(0.63, '#e0e7e9')
+  ctx.fillStyle = sky
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(image, 0, 0)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
+  const { right, front, back } = room
+  const { centres, width, sill, head } = windows
+  const geometries = []
+  const height = head - sill
+  const glassGeometry = new THREE.PlaneGeometry(width, height)
+  const span = front - back
+  for (const z of centres) {
+    const geometry = new THREE.PlaneGeometry(width, height)
+    const uv = geometry.attributes.uv
+    for (let i = 0; i < uv.count; i++) uv.setX(i, (z - width / 2 - back + width * uv.getX(i)) / span)
+    geometries.push(geometry)
+    const view = new THREE.Mesh(geometry, material)
+    view.rotation.y = -Math.PI / 2
+    view.position.set(right + 0.105, (head + sill) / 2, z)
+    const pane = new THREE.Mesh(glassGeometry, glass)
+    pane.rotation.y = view.rotation.y
+    pane.position.copy(view.position)
+    pane.position.x -= 0.01
+    group.add(view, pane)
+  }
+  return () => {
+    for (const geometry of geometries) geometry.dispose()
+    glassGeometry.dispose()
+    material.dispose()
+    texture.dispose()
+  }
+}
+
+function buildMeetingGlass(scene, layout) {
+  const { x0, x1, z1, height, door } = layout.fishbowl
+  const { back } = layout.room
+  const paneHeight = height - 0.09
+  const material = new THREE.MeshPhysicalMaterial({
+    color: 0xc4e4eb,
+    roughness: 0.22,
+    transparent: true,
+    opacity: 0.13,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  const pane = (span, x, z, yaw) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(span, paneHeight), material)
+    mesh.position.set(x, height / 2, z)
+    mesh.rotation.y = yaw
+    scene.add(mesh)
+  }
+  for (const x of [x0, x1]) pane(z1 - back, x, (back + z1) / 2, Math.PI / 2)
+  for (const [a, b] of [[x0, door[0]], [door[1], x1]]) pane(b - a, (a + b) / 2, z1, 0)
+}
+
+// Live light for what moves: people, their chairs, the plants. It matches the bake: daylight from
+// the glass corner and soft fill from the room. Returns the sun, whose shadow map the render
+// loop refreshes only as often as people move.
+function buildLight(scene, layout) {
+  scene.add(new THREE.HemisphereLight(0xf4f1ea, 0x9a8f80, 1.1))
+  const sun = new THREE.DirectionalLight(0xfff3e2, 1.6)
+  sun.position.set(15, 12, -11)
+  sun.target.position.set(0, 0, -1.5)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.autoUpdate = false
+  sun.shadow.needsUpdate = true
+  const { left, right, front, back } = layout.room
+  Object.assign(sun.shadow.camera, { left: left - 2, right: right + 2, top: front + 4, bottom: back - 4, near: 1, far: 60 })
+  sun.shadow.bias = -0.0004
+  sun.shadow.normalBias = 0.025
+  scene.add(sun, sun.target)
+  return sun
+}
+
+// The live parts of one place at a bench (the rest is in the baked room): the screen's picture,
+// the desk lamp's glow, whose amber means the agent needs you, and the task chair. The lamp is
+// an emissive bulb and an additive pool of light on the desktop, not a real light: twelve point
+// lights would be shaded on every pixel of the room every frame, even while switched off.
+function buildDesk(scene, kit, desk, at, index) {
+  const group = new THREE.Group()
+  const seat = { pelvis: new THREE.Vector3(), yaw: 0 }
+  scene.add(group)
+  const chairs = CHAIR(desk.seatX)
+
+  const screenMaterial = new THREE.MeshStandardMaterial({
+    color: 0x050506,
+    roughness: 0.22,
+    metalness: 0,
+    emissive: 0xffffff,
+    emissiveMap: kit.screens[index % kit.screens.length],
+    emissiveIntensity: 0,
+  })
+  for (const s of desk.screens) {
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(s.w, s.h), screenMaterial)
+    screen.rotation.y = -Math.PI / 2
+    screen.position.set(s.x - 0.002, s.y, s.z)
+    group.add(screen)
+  }
+
+  const lamp = desk.lamp
+  const bulb = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xffa64d, emissiveIntensity: 0 })
+  const glowDisc = new THREE.Mesh(new THREE.CircleGeometry(0.06, 24), bulb)
+  glowDisc.rotation.x = Math.PI / 2
+  glowDisc.position.set(lamp.x, lamp.y - 0.002, lamp.z)
+  group.add(glowDisc)
+
+  // Soft light spill on the desktop under the screen and the lamp.
+  const card = (color, size, x, z) => {
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(size, size),
+      new THREE.MeshBasicMaterial({ map: kit.glow, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+    )
+    mesh.rotation.x = -Math.PI / 2
+    mesh.position.set(x, 0.7515, z)
+    group.add(mesh)
+    return mesh.material
+  }
+  const spill = card(0x9cc4ff, 0.9, 0.02, 0)
+  const pool = card(0xffa54a, 0.6, lamp.x, lamp.z)
+
+  const chair = kit.chair.clone(true)
+  group.add(chair)
+  const localPelvis = new THREE.Vector3(desk.seatX, 0, 0.05)
+
+  const hit = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.3, 1.4), new THREE.MeshBasicMaterial({ visible: false }))
+  hit.position.set(-0.4, 0.65, 0)
+  group.add(hit)
+  // A blue strip at the back of the desktop stays readable even with name tags turned off.
+  const signal = new THREE.Mesh(kit.deskSignal.geometry, kit.deskSignal.material)
+  signal.position.set(0.412, 0.757, 0)
+  group.add(signal)
+
+  let look = LOOK.empty
+  let move = null // the chair's current slide, if any
+  const poseChair = (x, z, turn) => {
+    chair.position.set(x, 0, z)
+    chair.rotation.y = Math.PI / 2 + turn
+  }
+  const place = {
+    setPose({ x, z, yaw }) {
+      group.position.set(x, 0, z)
+      group.rotation.y = yaw
+      group.updateMatrixWorld(true)
+      group.localToWorld(seat.pelvis.copy(localPelvis))
+      seat.yaw = yaw + Math.PI / 2
+      this.chair('tucked')
+    },
+    group,
+    hit,
+    seat,
+    agent: null,
+    // Move the chair to a pose, after `delay` seconds and over `duration` seconds (0: at once).
+    chair(mode, { delay = 0, duration = 0 } = {}) {
+      const to = chairs[mode]
+      if (!duration && !delay) {
+        move = null
+        return poseChair(to.x, to.z, to.turn)
+      }
+      const start = performance.now() + delay * 1000
+      move = { from: { x: chair.position.x, z: chair.position.z, turn: chair.rotation.y - Math.PI / 2 }, to, start, end: start + duration * 1000 }
+    },
+    show(state) {
+      look = LOOK[state] ?? LOOK.empty
+      signal.visible = state === 'working'
+      screenMaterial.emissive.setHex(look.tint)
+      screenMaterial.emissiveIntensity = look.screen
+      spill.opacity = look.spill
+      pool.opacity = look.lamp * 0.7
+      bulb.emissiveIntensity = look.lamp * 14
+    },
+    tick(now) {
+      if (move && now >= move.start) {
+        const k = move.end > move.start ? THREE.MathUtils.smoothstep(now, move.start, move.end) : 1
+        const { from, to } = move
+        poseChair(from.x + (to.x - from.x) * k, from.z + (to.z - from.z) * k, from.turn + (to.turn - from.turn) * k)
+        if (k >= 1) move = null
+      }
+      if (!look.pulse) return
+      const k = 0.55 + 0.45 * Math.sin(now / 420)
+      pool.opacity = 0.7 * k
+      bulb.emissiveIntensity = 14 * k
+    },
+  }
+  place.show('empty')
+  place.setPose(at)
+  return place
+}
+
+// ---------------------------------------------------------------------------------------------
+// Image: ambient occlusion for contact grounding (left out in battery saver, where it is the
+// single most expensive pass), gentle bloom on screens and lamps.
+
+function buildPipeline(renderer, scene, camera, withAO) {
+  const pipeline = new THREE.RenderPipeline(renderer)
+  const scenePass = pass(scene, camera)
+  let prePass
+  let aoPass
+  if (withAO) {
+    // Ambient occlusion is soft contact shading, so its depth/normal pass and the AO itself run
+    // at half resolution: a quarter of the pixels for a difference you cannot see at this scale.
+    prePass = pass(scene, camera, { samples: 0 })
+    prePass.setResolutionScale(0.5)
+    prePass.setMRT(mrt({ output: normalView }))
+    aoPass = ao(prePass.getTextureNode('depth'), prePass.getTextureNode(), camera)
+    aoPass.resolutionScale = 0.5
+    scenePass.contextNode = builtinAOContext(aoPass.getTextureNode().sample(screenUV).r)
+  }
+  scenePass.setMRT(mrt({ output, emissive }))
+  const color = scenePass.getTextureNode('output')
+  const glow = bloom(scenePass.getTextureNode('emissive'), 0.24, 0.45, 0)
+  // Keep the scene's coverage; bloom's alpha would obscure the HTML backdrop.
+  pipeline.outputNode = vec4(color.rgb.add(glow.rgb), color.a)
+  return {
+    render: () => pipeline.render(),
+    dispose() {
+      pipeline.dispose()
+      glow.dispose()
+      aoPass?.dispose()
+      prePass?.dispose()
+      scenePass.dispose()
+    },
+  }
+}

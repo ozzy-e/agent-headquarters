@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 2,
+  "id": "hq-office",
+  "name": "Agent Headquarters",
+  "version": "0.1.0",
+  "description": "See your live Orca agents at work in twelve US tech hub offices.",
+  "engines": {
+    "orca": ">=1.4.247"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "contributes": {
+    "panels": [
+      {
+        "id": "hq-office",
+        "title": "Agent Headquarters",
+        "icon": "bot",
+        "entry": "panel/index.html"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ],
+  "main": "worker/main.js"
+}

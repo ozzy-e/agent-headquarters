@@ -1,0 +1,50 @@
+{
+  "about": "Shared by tools/build_office.py (builds and bakes the floor) and panel/office.js (desks, routes, glass). Metres, three.js axes: +y up; the panel looks in isometrically from the front-left corner (-x, +z), where the ceiling and near walls are cut away. Loft windows on the right (street) wall. Walking: aisles run front to back at fixed x, crossings across at fixed z; every spot keeps a clear line along x to its nearest aisle.",
+  "room": { "left": -10, "right": 10, "front": 6, "back": -8, "height": 3.2, "facadeBottom": -4.0 },
+  "windows": { "centres": [-6.6, -4.2, -1.8, 0.6, 3.0, 5.1], "width": 1.5, "sill": 0.6, "head": 2.85 },
+  "door": { "x": 0.3, "width": 1.0, "height": 2.2 },
+  "benches": { "xs": [-4.25, -1.5, -7.0], "depth": 0.9, "z0": -2.8, "z1": 3.2, "rows": [-0.55, 0.95, -2.05, 2.45] },
+  "desk": {
+    "seatX": -0.85,
+    "screens": [
+      { "x": 0.205, "y": 1.1, "z": -0.33, "w": 0.6, "h": 0.34 },
+      { "x": 0.205, "y": 1.1, "z": 0.3, "w": 0.6, "h": 0.34 }
+    ],
+    "lamp": { "x": 0.33, "y": 1.16, "z": 0.68 }
+  },
+  "kitchen": { "x0": -9.9, "x1": -5.0, "island": { "x": -7.0, "z": -5.6, "w": 3.0, "d": 1.0 } },
+  "snacks": { "x0": -4.95, "x1": -3.15 },
+  "neon": { "text": "ship it", "x": -7.4, "y": 2.35 },
+  "fishbowl": { "x0": -2.05, "x1": 2.6, "z1": -4.3, "height": 2.45, "door": [-0.2, 0.8], "table": { "x": 0.2, "z": -6.3, "w": 3.0, "d": 1.0 }, "seats": [-0.8, 0.2, 1.2] },
+  "whiteboards": [{ "x": -1.28, "w": 1.15 }, { "x": 1.85, "w": 1.15 }],
+  "game": { "pool": { "x": 6.1, "z": -6.0 }, "arcade": [8.6, 9.4], "foosball": { "x": 6.3, "z": 0.8 }, "highTable": { "x": 6.0, "z": -1.6 } },
+  "booths": [{ "x": 2.2, "z": -2.0 }, { "x": 2.2, "z": -0.7 }],
+  "library": { "z": [-2.6, 2.6], "chairs": [-1.0, 1.2] },
+  "lounge": { "x": 8.0, "z": 4.3 },
+  "pingpong": { "x": -5.5, "z": 4.65 },
+  "floor": {
+    "entrance": [0.3, 0, 5.6],
+    "aisles": [-8.2, -5.25, -2.5, 0.3, 4.0, 7.6],
+    "crossings": [3.6, -3.6],
+    "spots": [
+      { "sit": true, "pelvis": [9.53, 0, 3.78], "yaw": -1.5708, "approach": [9.05, 3.78], "group": "sofa" },
+      { "sit": true, "pelvis": [9.53, 0, 4.82], "yaw": -1.5708, "approach": [9.05, 4.82], "group": "sofa" },
+      { "sit": true, "pelvis": [-9.4, 0, -1.0], "yaw": 1.5708, "approach": [-8.92, -1.0], "group": "library" },
+      { "sit": true, "pelvis": [-9.4, 0, 1.2], "yaw": 1.5708, "approach": [-8.92, 1.2], "group": "library" },
+      { "x": 4.4, "z": -6.0, "yaw": 1.5708, "group": "pool" },
+      { "x": 7.8, "z": -6.0, "yaw": -1.5708, "group": "pool" },
+      { "x": 8.6, "z": -6.75, "yaw": 3.1416, "group": "arcade" },
+      { "x": 9.4, "z": -6.75, "yaw": 3.1416, "group": "arcade" },
+      { "x": -7.8, "z": -4.65, "yaw": 3.1416, "group": "kitchen" },
+      { "x": -6.2, "z": -4.65, "yaw": 3.1416, "group": "kitchen" },
+      { "x": -5.35, "z": -6.85, "yaw": 3.1416, "group": "coffee" },
+      { "x": -7.3, "z": 4.65, "yaw": 1.5708, "group": "pingpong" },
+      { "x": -3.7, "z": 4.65, "yaw": -1.5708, "group": "pingpong" },
+      { "x": 5.3, "z": 0.8, "yaw": 1.5708, "group": "foosball" },
+      { "x": 7.3, "z": 0.8, "yaw": -1.5708, "group": "foosball" },
+      { "x": 6.0, "z": -0.95, "yaw": 3.1416, "group": "highTable" },
+      { "x": 6.0, "z": -2.25, "yaw": 0, "group": "highTable" },
+      { "x": 9.2, "z": -1.8, "yaw": 1.5708, "group": "window" }
+    ]
+  }
+}
