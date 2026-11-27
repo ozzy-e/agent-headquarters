@@ -52,7 +52,8 @@ function glazing(id, { back, front }) {
 }
 
 // Unit primitives are instanced by shape, finish and shadow behavior. The artwork and glass are
-// the only individual surfaces; shared chair meshes retain the glTF kit's resource ownership.
+// the only individual surfaces; shared chair meshes keep the glTF kit's geometry but use this
+// kit's own copies of its materials (`own`), which the kit disposes.
 function createKit(group, hub) {
   const batches = new Map()
   const shapes = new Map()
@@ -61,6 +62,15 @@ function createKit(group, hub) {
   const obstacles = []
   const surfaces = new Set()
   let glassMaterial = null
+  const owned = new Map() // shared material -> this kit's copy
+  const own = (material) => {
+    if (!owned.has(material)) {
+      const copy = material.clone()
+      owned.set(material, copy)
+      surfaces.add(copy)
+    }
+    return owned.get(material)
+  }
   const instances = []
   const position = new THREE.Vector3()
   const rotation = new THREE.Quaternion()
@@ -171,7 +181,7 @@ function createKit(group, hub) {
     surface(new THREE.MeshStandardMaterial({ map, roughness: screen ? 0.4 : 0.78, emissive: screen ? 0x303b40 : 0, emissiveMap: screen ? map : null }), x + Math.sin(yaw) * 0.023, y, z + Math.cos(yaw) * 0.023, w, h, yaw)
   }
   return {
-    hub, box, cyl, part, rod, glass, board, obstacles,
+    hub, box, cyl, part, rod, glass, board, own, obstacles,
     finish() {
       for (const { shape, slot, cast, matrices, colors } of batches.values()) {
         const mesh = new THREE.InstancedMesh(geometry(shape), material(slot), matrices.length)
@@ -516,7 +526,12 @@ function meeting(k, layout, chair, style) {
   mat(k, 0.18, -6.11, 3.7, 3.02, style === 'secure' ? 0x485667 : k.hub.casework)
   bench(k, mt.x, mt.z, mt.w, mt.d, DESKTOP, style === 'glass' ? 'white' : 'timber')
   const addSeat = (x, z, yaw) => {
+    // Shares the office chair's geometry but takes this kit's copies of its materials: disposing
+    // those with the interior is what frees the renderer's per-object state for these chairs.
     const seat = chair.clone(true)
+    seat.traverse((o) => {
+      if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(k.own) : k.own(o.material)
+    })
     seat.position.set(x, 0, z)
     seat.rotation.y = yaw
     seat.updateMatrix()

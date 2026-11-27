@@ -762,6 +762,7 @@ function buildHubWindows(group, room, windows, image, glass) {
   const geometries = []
   const height = head - sill
   const glassGeometry = new THREE.PlaneGeometry(width, height)
+  const paneMaterial = glass.clone() // disposed with the panes, so the renderer forgets them too
   const span = front - back
   for (const z of centres) {
     const geometry = new THREE.PlaneGeometry(width, height)
@@ -771,7 +772,7 @@ function buildHubWindows(group, room, windows, image, glass) {
     const view = new THREE.Mesh(geometry, material)
     view.rotation.y = -Math.PI / 2
     view.position.set(right + 0.105, (head + sill) / 2, z)
-    const pane = new THREE.Mesh(glassGeometry, glass)
+    const pane = new THREE.Mesh(glassGeometry, paneMaterial)
     pane.rotation.y = view.rotation.y
     pane.position.copy(view.position)
     pane.position.x -= 0.01
@@ -782,6 +783,7 @@ function buildHubWindows(group, room, windows, image, glass) {
     dispose() {
       for (const geometry of geometries) geometry.dispose()
       glassGeometry.dispose()
+      paneMaterial.dispose()
       material.dispose()
       texture.dispose()
     },
