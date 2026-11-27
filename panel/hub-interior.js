@@ -59,7 +59,8 @@ function createKit(group, hub) {
   const materials = new Map()
   const textures = []
   const obstacles = []
-  const surfaces = []
+  const surfaces = new Set()
+  let glassMaterial = null
   const instances = []
   const position = new THREE.Vector3()
   const rotation = new THREE.Quaternion()
@@ -151,7 +152,7 @@ function createKit(group, hub) {
     mesh.updateMatrix()
     mesh.matrixAutoUpdate = false
     group.add(mesh)
-    surfaces.push(mat)
+    surfaces.add(mat)
   }
   function glass(x, y, z, w, h, yaw) {
     if (y - h / 2 <= 1.48 && y + h / 2 >= 0.24) {
@@ -159,10 +160,12 @@ function createKit(group, hub) {
       const dz = Math.abs(Math.sin(yaw)) * w / 2 + 0.025
       obstacles.push([x - dx, z - dz, x + dx, z + dz])
     }
-    surface(new THREE.MeshStandardMaterial({ color: 0xc7e6e6, roughness: 0.32, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }), x, y, z, w, h, yaw)
+    glassMaterial ??= new THREE.MeshStandardMaterial({ color: 0xc7e6e6, roughness: 0.32, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })
+    surface(glassMaterial, x, y, z, w, h, yaw)
   }
   function board(x, y, z, w, h, { yaw = 0, kind = 'cards', title = hub.title, subtitle = hub.subtitle, screen = false } = {}) {
     const map = graphic(hub, kind, title, subtitle, screen)
+    map.anisotropy = 8 // wall graphics are seen at a grazing angle; the renderer clamps to the device
     textures.push(map)
     box(screen ? 'dark' : 'timber', x, y - (h + 0.07) / 2, z, w + 0.07, h + 0.07, 0.038, yaw)
     surface(new THREE.MeshStandardMaterial({ map, roughness: screen ? 0.4 : 0.78, emissive: screen ? 0x303b40 : 0, emissiveMap: screen ? map : null }), x + Math.sin(yaw) * 0.023, y, z + Math.cos(yaw) * 0.023, w, h, yaw)
