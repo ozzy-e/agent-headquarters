@@ -7,7 +7,8 @@
 //   deskOf(key)        the desk number (1-based) an agent sits at, or null
 //   select(key|null)   brings that agent's name tag forward and shows its task
 //   setOptions(o)      tags ('all' | 'active' | 'off'), tagLabel ('agent' | 'task' | 'project'),
-//                      breaks ('desk' | 'relax' | 'mingle'), camera, city and saver; any subset
+//                      breaks ('desk' | 'relax' | 'mingle'), camera, city, saver and daylight
+//                      (follow the hub's local time of day); any subset
 //   setHub(hub)       swaps the interior and window view without rebuilding the live cast
 //   dispose()
 // onPick(key|null) fires when a person or desk (or empty floor) is clicked.
@@ -62,6 +63,14 @@ const asSpot = (s) => {
   return { ...s, pelvis: vec(s.pelvis), approach }
 }
 
+// 1 in daylight, 0 at night, easing through dawn (5:30–8:00) and dusk (17:00–19:30) local time.
+const daylightAt = (timeZone, date = new Date()) => {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(date)
+  const value = (type) => Number(parts.find((part) => part.type === type).value)
+  const hour = value('hour') + value('minute') / 60
+  return THREE.MathUtils.smoothstep(hour, 5.5, 8) * (1 - THREE.MathUtils.smoothstep(hour, 17, 19.5))
+}
+
 export async function createOffice(host, { onPick }) {
   const layout = await (await fetch('./assets/office/layout.json')).json()
   const newYorkFloor = {
@@ -98,16 +107,16 @@ export async function createOffice(host, { onPick }) {
   const kit = await loadKit(renderer, layout)
   const newYork = new THREE.Group()
   newYork.add(kit.room, kit.surround, kit.props)
-  buildOutside(newYork, kit, layout)
+  const streetView = buildOutside(newYork, kit, layout)
   buildMeetingGlass(newYork, layout)
   const storeyHeight = -layout.room.facadeBottom
   const newYorkFacade = extendFacade(kit.surround, storeyHeight)
   let extraStoreys = 0
   scene.add(newYork)
-  const sun = buildLight(scene, layout)
+  const { sun, hemi } = buildLight(scene, layout)
   let activeInterior = null
   let hubRequest = 0
-  const setHub = async ({ id, skyline }) => {
+  const setHub = async ({ id, skyline, timeZone }) => {
     const request = ++hubRequest
     let next = null
     if (skyline) {
@@ -123,6 +132,7 @@ export async function createOffice(host, { onPick }) {
         group: interior.group,
         desks: interior.desks,
         facade,
+        view: windows.view,
         floor: {
           entrance: newYorkFloor.entrance,
           route: interior.route,
@@ -130,7 +140,7 @@ export async function createOffice(host, { onPick }) {
         },
         dispose() {
           facade.dispose()
-          windows()
+          windows.dispose()
           interior.dispose()
         },
       }
@@ -147,7 +157,8 @@ export async function createOffice(host, { onPick }) {
     const poses = next?.desks ?? newYorkDesks
     for (let i = 0; i < desks.length; i++) desks[i].setPose(poses[i])
     cast.changeFloor(next?.floor ?? newYorkFloor, castRoster)
-    sun.shadow.needsUpdate = true
+    localTime = timeZone
+    applyDaylight(true)
     placeTags()
   }
   const desks = newYorkDesks.map((pose, index) => buildDesk(scene, kit, layout.desk, pose, index))
@@ -156,11 +167,42 @@ export async function createOffice(host, { onPick }) {
   let castRoster = new Map()
   // Baked surfaces already hold their light; live lights would light them twice.
   const unlit = renderer.lighting.createNode([])
+  const bakedMaterials = new Set()
   for (const baked of [kit.room, kit.surround]) {
     baked.traverse((o) => {
-      if (o.isMesh) for (const m of [o.material].flat()) m.lightsNode = unlit
+      if (!o.isMesh) return
+      for (const m of [o.material].flat()) {
+        m.lightsNode = unlit
+        bakedMaterials.add(m)
+      }
     })
   }
+
+  // Local time of day (optional): the sun sets on the office's own city. At night the sun is off,
+  // the room keeps a warm indoor light, the baked loft dims, and the windows turn to night sky;
+  // screens and lamps then carry the scene. Checked once a minute.
+  const DAY = { sun: sun.intensity, hemi: hemi.intensity, sky: hemi.color.clone(), environment: scene.environmentIntensity }
+  const INDOOR = new THREE.Color(0xffdcb8)
+  const NIGHT_VIEW = new THREE.Color(0x27324c)
+  const DAY_VIEW = new THREE.Color(0xffffff)
+  let localTime = 'America/New_York'
+  let followTime = false
+  let daylight = 1
+  const applyDaylight = (force = false) => {
+    const d = followTime ? daylightAt(localTime) : 1
+    if (d === daylight && !force) return
+    daylight = d
+    sun.intensity = DAY.sun * d
+    hemi.intensity = DAY.hemi * (0.7 + 0.3 * d)
+    hemi.color.copy(INDOOR).lerp(DAY.sky, d)
+    scene.environmentIntensity = DAY.environment * (0.6 + 0.4 * d)
+    for (const m of bakedMaterials) m.lightMapIntensity = LIGHTMAP_SCALE * Math.PI * (0.35 + 0.65 * d)
+    for (const view of [streetView, activeInterior?.view]) view?.color.copy(NIGHT_VIEW).lerp(DAY_VIEW, d)
+    document.documentElement.style.setProperty('--daylight', String(d))
+    document.documentElement.classList.toggle('dim', d < 1)
+    sun.shadow.needsUpdate = true
+  }
+  const clock = setInterval(applyDaylight, 60000)
 
   // Battery saver and a slow device both trade image quality for time: saver drops ambient
   // occlusion and renders at 1x pixels; `degraded` (raised by the render loop) does it in steps.
@@ -468,6 +510,10 @@ export async function createOffice(host, { onPick }) {
       }
       if ('camera' in o) cameraMode = o.camera
       if ('city' in o) city = o.city
+      if ('daylight' in o && o.daylight !== followTime) {
+        followTime = o.daylight
+        applyDaylight(true)
+      }
       fit()
       if ('saver' in o && o.saver !== saver) {
         saver = o.saver
@@ -476,6 +522,7 @@ export async function createOffice(host, { onPick }) {
       }
     },
     dispose() {
+      clearInterval(clock)
       onScreen.disconnect()
       run(false)
       resize.disconnect()
@@ -692,6 +739,7 @@ function buildOutside(scene, kit, layout) {
   street.rotation.y = -Math.PI / 2
   street.position.set(right + OUT, (span.y0 + span.y1) / 2, (span.z0 + span.z1) / 2)
   scene.add(street)
+  return street.material
 }
 
 // The same city art used in the DOM, sliced into the actual street-facing window bays.
@@ -729,11 +777,14 @@ function buildHubWindows(group, room, windows, image, glass) {
     pane.position.x -= 0.01
     group.add(view, pane)
   }
-  return () => {
-    for (const geometry of geometries) geometry.dispose()
-    glassGeometry.dispose()
-    material.dispose()
-    texture.dispose()
+  return {
+    view: material,
+    dispose() {
+      for (const geometry of geometries) geometry.dispose()
+      glassGeometry.dispose()
+      material.dispose()
+      texture.dispose()
+    },
   }
 }
 
@@ -761,9 +812,10 @@ function buildMeetingGlass(scene, layout) {
 
 // Live light for what moves: people, their chairs, the plants. It matches the bake: daylight from
 // the glass corner and soft fill from the room. Returns the sun, whose shadow map the render
-// loop refreshes only as often as people move.
+// loop refreshes only as often as people move, and the room's fill light.
 function buildLight(scene, layout) {
-  scene.add(new THREE.HemisphereLight(0xf4f1ea, 0x9a8f80, 1.1))
+  const hemi = new THREE.HemisphereLight(0xf4f1ea, 0x9a8f80, 1.1)
+  scene.add(hemi)
   const sun = new THREE.DirectionalLight(0xfff3e2, 1.6)
   sun.position.set(15, 12, -11)
   sun.target.position.set(0, 0, -1.5)
@@ -776,7 +828,7 @@ function buildLight(scene, layout) {
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.025
   scene.add(sun, sun.target)
-  return sun
+  return { sun, hemi }
 }
 
 // The live parts of one place at a bench (the rest is in the baked room): the screen's picture,

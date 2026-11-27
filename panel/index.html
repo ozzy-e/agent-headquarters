@@ -37,6 +37,14 @@
         background: linear-gradient(180deg, #a9bdce, #dce3e8 29%, #e3e7ea);
         pointer-events: none;
       }
+      /* Local time of day: a night sky fades in behind the skyline as the office's city gets dark. */
+      .dim .backdrop::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(180deg, #0d1627, #1f2c44 35%, #364357);
+        opacity: calc(1 - var(--daylight, 1));
+      }
       .backdrop svg,
       .backdrop img {
         position: absolute;
@@ -832,6 +840,10 @@
           <label class="setting">
             <span>City skyline<small>The hub's skyline above the building.</small></span>
             <input class="switch" type="checkbox" name="city" />
+          </label>
+          <label class="setting">
+            <span>Local time of day<small>Dusk and night follow the office's city.</small></span>
+            <input class="switch" type="checkbox" name="daylight" />
           </label>
           <label class="setting">
             <span>Battery saver<small>Half the frame rate and lighter shading.</small></span>

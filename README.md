@@ -60,7 +60,9 @@ its plugin key, then run `orca plugin open <plugin-key>`. An open workspace is r
   move between agents. Press Escape or use × to close them.
 - The **Agents** tab shows the live roster. With more than twelve agents, those without a desk
   hot-desk in the lounge and café while seats last; the roster lists everyone either way.
-  **Settings** controls tags, breaks, camera, skyline, and battery saver.
+  **Settings** controls tags, breaks, camera, skyline, local time of day, and battery saver.
+  With **Local time of day** on, dusk and night follow the office's city: the sun sets, the
+  windows and sky go dark, and the room keeps its indoor lights.
 - Name tags can show the agent, task, or project, and can be limited to busy agents or hidden.
   Finished agents have a quiet name-only tag.
 

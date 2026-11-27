@@ -28,6 +28,7 @@ const settings = {
   camera: 'auto',
   city: true,
   saver: false,
+  daylight: false,
 }
 const saveSettings = () => {
   try {
@@ -36,7 +37,7 @@ const saveSettings = () => {
 }
 try {
   const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}')
-  for (const key of ['city', 'saver']) {
+  for (const key of ['city', 'saver', 'daylight']) {
     if (typeof saved?.[key] === 'boolean') settings[key] = saved[key]
   }
   for (const [key, values] of Object.entries(CHOICES)) {
@@ -234,7 +235,7 @@ const BREAKS_HINT = {
   mingle: 'Finished agents hop between hangouts and seek each other out.',
 }
 const applyOptions = () => {
-  const { camera, city, tags, tagLabel, breaks, saver } = settings
+  const { camera, city, tags, tagLabel, breaks, saver, daylight } = settings
   $('backdrop').classList.toggle('skyline-off', !city)
   document.body.classList.toggle('saver', saver)
   for (const { agent, tag } of PREVIEW) {
@@ -242,19 +243,21 @@ const applyOptions = () => {
     tag.set({ ...agent, main, sub })
   }
   $('breaks-hint').textContent = BREAKS_HINT[breaks]
-  office?.setOptions({ camera, city, tags, tagLabel, breaks, saver })
+  office?.setOptions({ camera, city, tags, tagLabel, breaks, saver, daylight })
 }
 
 const { elements } = form
 for (const key of Object.keys(CHOICES)) elements[key].value = settings[key]
 elements.city.checked = settings.city
 elements.saver.checked = settings.saver
+elements.daylight.checked = settings.daylight
 applyOptions()
 form.addEventListener('change', (event) => {
   if (event.target.name === 'hub') return switchHub(hubById(event.target.value))
   for (const key of Object.keys(CHOICES)) settings[key] = elements[key].value
   settings.city = elements.city.checked
   settings.saver = elements.saver.checked
+  settings.daylight = elements.daylight.checked
   saveSettings()
   applyOptions()
 })
