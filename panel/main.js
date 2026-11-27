@@ -165,6 +165,15 @@ const openTab = (name) => {
 }
 $('tab-agents').onclick = () => openTab('agents')
 $('tab-settings').onclick = () => openTab('settings')
+// Arrow keys, Home and End move between roster rows; Enter or Space selects, as for any button.
+$('roster').addEventListener('keydown', (e) => {
+  const list = [...$('roster').querySelectorAll('.row')]
+  const at = list.indexOf(document.activeElement)
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[e.key]
+  if (at < 0 || to === undefined) return
+  e.preventDefault()
+  list[Math.max(0, Math.min(list.length - 1, to))].focus()
+})
 
 const form = $('settings')
 const hubPicker = $('hubs')

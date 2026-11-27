@@ -56,7 +56,8 @@ its plugin key, then run `orca plugin open <plugin-key>`. An open workspace is r
   their name tag hops when they start waiting. Press **need you** in the bar to jump to each of
   them in turn, longest waiting first. Finished agents can stay at their desks, relax, or mingle,
   depending on your settings.
-- Select a person, desk, or roster entry to see details. Press Escape or use × to close them.
+- Select a person, desk, or roster entry to see details; in the roster, arrow keys, Home and End
+  move between agents. Press Escape or use × to close them.
 - The **Agents** tab shows the live roster. With more than twelve agents, those without a desk
   hot-desk in the lounge and café while seats last; the roster lists everyone either way.
   **Settings** controls tags, breaks, camera, skyline, and battery saver.
