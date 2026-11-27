@@ -197,9 +197,11 @@ export async function createOffice(host, { onPick }) {
     const [main, sub] = tagText(agent, tagLabel)
     return { state: agent.state, kind: agent.kind, label: agent.label, main, sub, title: agent.title }
   }
+  const needsYou = (state) => state === 'waiting' || state === 'blocked'
   const syncTags = (agents) => {
+    const live = new Set(agents.map((a) => a.key))
     for (const [key, entry] of tags) {
-      if (agents.some((a) => a.key === key)) continue
+      if (live.has(key)) continue
       sizes.unobserve(entry.tag.el)
       entry.tag.el.remove()
       tags.delete(key)
@@ -207,12 +209,17 @@ export async function createOffice(host, { onPick }) {
     for (const agent of agents) {
       let entry = tags.get(agent.key)
       if (!entry) {
-        entry = { tag: createTag(), w: 0, h: 0 }
-        entryOf.set(entry.tag.el, entry)
-        tagLayer.appendChild(entry.tag.el)
-        sizes.observe(entry.tag.el)
+        entry = { tag: createTag(), w: 0, h: 0, state: agent.state }
+        const { el } = entry.tag
+        el.addEventListener('animationend', (e) => e.animationName === 'alert' && el.classList.remove('alert'))
+        entryOf.set(el, entry)
+        tagLayer.appendChild(el)
+        sizes.observe(el)
         tags.set(agent.key, entry)
       }
+      // The roster updates agents in place, so the entry remembers the state it last showed.
+      if (needsYou(agent.state) && !needsYou(entry.state)) entry.tag.el.classList.add('alert')
+      entry.state = agent.state
       entry.agent = agent
       entry.tag.el.classList.toggle('selected', agent.key === selectedKey)
       entry.tag.set(viewOf(entry))

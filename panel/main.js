@@ -110,15 +110,31 @@ const renderDetail = () => {
   setText(status.lastChild, `${STATE_TEXT[agent.state]} · ${since(agent.since)}`)
 }
 
+// "N need you" is a button: each press selects the next agent that needs you, longest waiting
+// first, so a glance at the bar and a click find who is stuck.
+const nextNeedingYou = () => {
+  const needing = agents.filter((a) => a.state === 'waiting' || a.state === 'blocked').sort((a, b) => a.since - b.since)
+  const at = needing.findIndex((a) => a.key === selected)
+  return needing[(at + 1) % needing.length]
+}
+$('counts').addEventListener('click', (e) => {
+  if (!e.target.closest('.needs-count')) return
+  const agent = nextNeedingYou()
+  if (agent) choose(agent.key)
+})
 let countsHtml = ''
 const render = () => {
   const count = (states) => agents.filter((a) => states.includes(a.state)).length
   const needs = count(['waiting', 'blocked'])
   const html =
     `<span class="working-count"><i class="dot working" aria-hidden="true"></i>${count(['working'])} working</span>` +
-    (needs ? `<span><i class="dot waiting" aria-hidden="true"></i>${needs} need you</span>` : '') +
+    (needs ? `<button type="button" class="needs-count" title="Show the next agent that needs you"><i class="dot waiting" aria-hidden="true"></i>${needs} need you</button>` : '') +
     `<span><i class="dot" aria-hidden="true"></i>${count(['done'])} done</span>`
-  if (html !== countsHtml) $('counts').innerHTML = countsHtml = html
+  if (html !== countsHtml) {
+    const refocus = document.activeElement?.classList.contains('needs-count')
+    $('counts').innerHTML = countsHtml = html
+    if (refocus) $('counts').querySelector('.needs-count')?.focus()
+  }
 
   for (const [name, id] of [['agents', 'tab-agents'], ['settings', 'tab-settings']]) $(id).setAttribute('aria-expanded', String(tab === name))
   $('roster').hidden = tab !== 'agents'

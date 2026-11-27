@@ -294,6 +294,7 @@
       }
       @media (prefers-reduced-motion: reduce) {
         .tag::before,
+        .tag.alert,
         .tag-dots i {
           animation: none !important;
         }
@@ -382,6 +383,30 @@
       header .working-count {
         color: var(--working-ink);
         font-weight: 700;
+      }
+      /* "N need you" jumps to the agents that need you, longest waiting first. */
+      header .needs-count {
+        padding: 0;
+        border: 0;
+        border-radius: 4px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      header .needs-count:hover {
+        color: #24272c;
+        text-decoration: underline;
+      }
+      /* An agent that just started needing you hops a few times. `translate` composes with the
+         transform that places the pill. */
+      .tags .tag.alert {
+        animation: alert 0.32s ease-in-out 6 alternate;
+      }
+      @keyframes alert {
+        to {
+          translate: 0 -7px;
+        }
       }
       .dot {
         display: inline-block;
