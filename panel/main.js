@@ -211,6 +211,7 @@ const BREAKS_HINT = {
 const applyOptions = () => {
   const { camera, city, tags, tagLabel, breaks, saver } = settings
   $('backdrop').classList.toggle('skyline-off', !city)
+  document.body.classList.toggle('saver', saver)
   for (const { agent, tag } of PREVIEW) {
     const [main, sub] = tagText(agent, tagLabel)
     tag.set({ ...agent, main, sub })
