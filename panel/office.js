@@ -374,7 +374,7 @@ export async function createOffice(host, { onPick }) {
   let last = performance.now()
   let pending = 0
   let idleFrames = 0
-  renderer.setAnimationLoop((now) => {
+  const frame = (now) => {
     pending += Math.min(0.1, (now - last) / 1000)
     last = now
     const moving = cast.moving
@@ -388,7 +388,19 @@ export async function createOffice(host, { onPick }) {
     idleFrames = moving ? 0 : idleFrames + 1
     if (idleFrames % 3 === 0) sun.shadow.needsUpdate = true
     pipeline.render()
-  })
+  }
+  // Stop drawing entirely while the panel is not on screen (another sidebar panel in front, or
+  // collapsed to nothing); the office picks up where it left off when it shows again.
+  let running = false
+  const run = (on) => {
+    if (on === running) return
+    running = on
+    last = performance.now()
+    renderer.setAnimationLoop(on ? frame : null)
+  }
+  const onScreen = new IntersectionObserver((entries) => run(entries.at(-1).isIntersecting))
+  onScreen.observe(host)
+  run(true)
 
   const resize = new ResizeObserver(fit)
   resize.observe(host)
@@ -427,7 +439,8 @@ export async function createOffice(host, { onPick }) {
       }
     },
     dispose() {
-      renderer.setAnimationLoop(null)
+      onScreen.disconnect()
+      run(false)
       resize.disconnect()
       sizes.disconnect()
       ++hubRequest
