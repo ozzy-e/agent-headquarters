@@ -45,53 +45,94 @@ try {
   if (hubById(saved?.hub)) settings.hub = saved.hub
 } catch {}
 
+// The roster rows and the detail card are built once and updated in place, so a status event
+// does not throw away the row or button that has keyboard focus. The roster is only touched while
+// it is open.
+const setText = (el, text) => {
+  if (el.textContent !== text) el.textContent = text
+}
+const rows = new Map() // agent key -> { el, set(agent) }
+const emptyRoster = Object.assign(document.createElement('div'), { className: 'empty', textContent: 'No agents running. The desks are ready.' })
+const makeRow = (key) => {
+  const el = document.createElement('button')
+  el.type = 'button'
+  el.innerHTML = `<i aria-hidden="true"></i><span class="name"></span><span class="row-status"></span><span class="sub"></span><span class="desk"></span>`
+  const [dot, name, status, sub, desk] = el.children
+  el.onclick = () => choose(key === selected ? null : key)
+  return {
+    el,
+    set(agent) {
+      el.className = 'row' + (key === selected ? ' selected' : '')
+      dot.className = `dot ${agent.state}`
+      status.className = `row-status ${agent.state}`
+      setText(name, agent.title)
+      setText(status, agent.state === 'blocked' ? 'Blocked' : STATE_TEXT[agent.state])
+      setText(sub, [agent.label, agent.workspace].filter(Boolean).join(' · '))
+      const number = office?.deskOf(key)
+      setText(desk, number ? `Desk ${number}` : 'No desk')
+    },
+  }
+}
+const renderRoster = (sorted) => {
+  const roster = $('roster')
+  const live = new Set(sorted.map((a) => a.key))
+  for (const [key, row] of rows) {
+    if (live.has(key)) continue
+    row.el.remove()
+    rows.delete(key)
+  }
+  if (!sorted.length) return roster.replaceChildren(emptyRoster)
+  emptyRoster.remove()
+  // Moving a focused row out and back in blurs it; put the focus back where it was.
+  const focused = roster.contains(document.activeElement) ? document.activeElement : null
+  let at = roster.firstChild
+  for (const agent of sorted) {
+    let row = rows.get(agent.key)
+    if (!row) rows.set(agent.key, (row = makeRow(agent.key)))
+    row.set(agent)
+    if (row.el === at) at = at.nextSibling
+    else roster.insertBefore(row.el, at)
+  }
+  if (focused && document.activeElement !== focused && focused.isConnected) focused.focus({ preventScroll: true })
+}
+
+const detail = $('detail')
+detail.innerHTML = `<button type="button" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div>`
+detail.querySelector('button').onclick = () => choose(null)
+const renderDetail = () => {
+  const agent = agents.find((a) => a.key === selected)
+  detail.classList.toggle('open', !!agent)
+  if (!agent) return
+  const [where, status] = detail.querySelectorAll('.meta')
+  setText(detail.querySelector('.title'), agent.title)
+  setText(where, [agent.label, agent.workspace, agent.branch].filter(Boolean).join(' · '))
+  status.firstChild.className = `dot ${agent.state}`
+  setText(status.lastChild, `${STATE_TEXT[agent.state]} · ${since(agent.since)}`)
+}
+
+let countsHtml = ''
 const render = () => {
-  const sorted = [...agents].sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.since - a.since)
   const count = (states) => agents.filter((a) => states.includes(a.state)).length
   const needs = count(['waiting', 'blocked'])
-  $('counts').innerHTML =
+  const html =
     `<span class="working-count"><i class="dot working" aria-hidden="true"></i>${count(['working'])} working</span>` +
-    (needs ? `<span><i class="dot waiting"></i>${needs} need you</span>` : '') +
-    `<span><i class="dot"></i>${count(['done'])} done</span>`
+    (needs ? `<span><i class="dot waiting" aria-hidden="true"></i>${needs} need you</span>` : '') +
+    `<span><i class="dot" aria-hidden="true"></i>${count(['done'])} done</span>`
+  if (html !== countsHtml) $('counts').innerHTML = countsHtml = html
 
   for (const [name, id] of [['agents', 'tab-agents'], ['settings', 'tab-settings']]) $(id).setAttribute('aria-expanded', String(tab === name))
   $('roster').hidden = tab !== 'agents'
   $('settings').hidden = tab !== 'settings'
-  $('roster').replaceChildren(
-    ...(sorted.length
-      ? sorted.map((agent) => {
-          const row = document.createElement('button')
-          row.className = 'row' + (agent.key === selected ? ' selected' : '')
-          row.type = 'button'
-          const desk = office?.deskOf(agent.key)
-          const status = agent.state === 'blocked' ? 'Blocked' : STATE_TEXT[agent.state]
-          row.innerHTML = `<i class="dot ${agent.state}" aria-hidden="true"></i><span class="name"></span><span class="row-status ${agent.state}">${status}</span><span class="sub"></span><span class="desk">${desk ? `Desk ${desk}` : 'No desk'}</span>`
-          row.querySelector('.name').textContent = agent.title
-          row.querySelector('.sub').textContent = [agent.label, agent.workspace].filter(Boolean).join(' · ')
-          row.onclick = () => choose(agent.key === selected ? null : agent.key)
-          return row
-        })
-      : [Object.assign(document.createElement('div'), { className: 'empty', textContent: 'No agents running. The desks are ready.' })]),
-  )
-
-  const agent = agents.find((a) => a.key === selected)
-  const detail = $('detail')
-  detail.classList.toggle('open', !!agent)
-  if (!agent) return detail.replaceChildren()
-  detail.innerHTML = `<button title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"></div>`
-  detail.querySelector('.title').textContent = agent.title
-  const [where, status] = detail.querySelectorAll('.meta')
-  where.textContent = [agent.label, agent.workspace, agent.branch].filter(Boolean).join(' · ')
-  status.innerHTML = `<i class="dot ${agent.state}"></i>${STATE_TEXT[agent.state]} · ${since(agent.since)}`
-  detail.querySelector('button').onclick = () => choose(null)
+  if (tab === 'agents') renderRoster([...agents].sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.since - a.since))
+  renderDetail()
 }
 
 const since = (at) => {
-  const minutes = Math.round((Date.now() - at) / 60000)
+  const minutes = Math.floor((Date.now() - at) / 60000)
   if (minutes < 1) return 'just now'
   if (minutes < 60) return `for ${minutes} min`
-  const hours = Math.round(minutes / 60)
-  return hours < 24 ? `for ${hours} h` : `for ${Math.round(hours / 24)} d`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `for ${hours} h` : `for ${Math.floor(hours / 24)} d`
 }
 
 const choose = (key) => {
@@ -200,7 +241,7 @@ addEventListener('keydown', (e) => {
   opener?.focus()
 })
 // Keep "for 3 min" honest while the panel is open.
-setInterval(() => selected && render(), 30000)
+setInterval(() => selected && renderDetail(), 30000)
 
 // The office places everyone on its first sync, so it must not sync before the roster loads.
 let loaded = false
