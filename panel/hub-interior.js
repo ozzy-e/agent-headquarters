@@ -7,6 +7,7 @@ import { buildCommons } from './hub-commons.js'
 // Entry and seating are at the same floor elevation in every hub.
 const DESKTOP = 0.75
 const QUARTER_TURN = Math.PI / 2
+const CHAIR_RADIUS = 0.3 // half the footprint of a task chair, for walking routes
 const DARK = 0x20262c
 const WHITE = 0xe1e5e3
 const TEAL = 0x317c78
@@ -119,7 +120,9 @@ function createKit(group, hub) {
     if (position.y + y >= 0.24 && position.y - y <= 1.48) {
       const x = (Math.abs(m[0]) + Math.abs(m[4]) + Math.abs(m[8])) / 2
       const z = (Math.abs(m[2]) + Math.abs(m[6]) + Math.abs(m[10])) / 2
-      if (Math.max(x, z) >= 0.1) obstacles.push([position.x - x, position.z - z, position.x + x, position.z + z])
+      // Small clutter is ignored, but anything a metre or taller is in the way however thin it is
+      // (structural posts, frames, floor lamps).
+      if (Math.max(x, z) >= 0.1 || y >= 0.5) obstacles.push([position.x - x, position.z - z, position.x + x, position.z + z])
     }
     batch.colors.push(color)
   }
@@ -515,6 +518,7 @@ function meeting(k, layout, chair, style) {
     seat.rotation.y = yaw
     seat.updateMatrix()
     seat.matrixAutoUpdate = false
+    k.obstacles.push([x - CHAIR_RADIUS, z - CHAIR_RADIUS, x + CHAIR_RADIUS, z + CHAIR_RADIUS])
     return seat
   }
   const chairs = []
@@ -730,7 +734,8 @@ function dc(k) {
   }
   cabinets(k, 9.04, -5.38, 1.26, 0.64, 1.71, 2)
   box('mark', 9.05, 1.48, -5.03, 0.155, 0.126, 0.036)
-  cabinets(k, 6.0, -1.37, 2.06, 0.78, 1.12, 3)
+  // Narrower than the bay so the slat divider at x 6.99 stands clear of the cabinet top.
+  cabinets(k, 5.95, -1.37, 1.86, 0.78, 1.12, 3)
   divider(k, 6.99, -1.50, 2.49, 1.55, 'slats')
   board(5.94, 1.46, -1.68, 0.69, 0.46, { kind: 'charts', title: 'VISITOR LOG', subtitle: 'FRONT DESK', screen: true })
   box('dark', 5.94, 1.12, -1.68, 0.12, 0.23, 0.10)

@@ -112,16 +112,19 @@ export function createHubNavigation(room, obstacles) {
 
   const starts = new Int32Array(nextComponent + 1)
   const startDistances = new Float64Array(starts.length)
-  function setStartAnchors(x, z, clear) {
+  // The nearest grid cell of each component that the start can see. From a clearance margin only
+  // the margins around the start are relaxed; from inside a box (a person who ended up a little
+  // inside a seat or desk), the boxes around the start are too, so they can always step out.
+  function setStartAnchors(x, z, mode) {
     starts.fill(-1)
-    startDistances.fill(clear ? Infinity : (CELL * 2) ** 2)
+    startDistances.fill(Infinity)
     for (let i = 0; i < size; i++) {
       const area = component[i]
       if (!area) continue
       const cx = xAt(i)
       const cz = zAt(i)
       const distance = (cx - x) ** 2 + (cz - z) ** 2
-      if (distance >= startDistances[area] || !clearLine(x, z, cx, cz, clear ? CLEAR : LEAVE_PADDING)) continue
+      if (distance >= startDistances[area] || !clearLine(x, z, cx, cz, mode)) continue
       starts[area] = i
       startDistances[area] = distance
     }
@@ -162,12 +165,10 @@ export function createHubNavigation(room, obstacles) {
     const startClear = canStand(from.x, from.z)
     const endClear = canStand(to.x, to.z)
     if (startClear && endClear && clearLine(from.x, from.z, to.x, to.z)) return [to.clone()]
-    if (!startClear && (!contains(from.x, from.z, room.left, room.back, room.right, room.front) || solid(from.x, from.z))) {
-      return null
-    }
+    if (!contains(from.x, from.z, room.left, room.back, room.right, room.front)) return null
     // An exact endpoint can see multiple grid components. Consider all of them
     // before concluding that the nearest grid anchors are disconnected.
-    setStartAnchors(from.x, from.z, startClear)
+    setStartAnchors(from.x, from.z, startClear ? CLEAR : solid(from.x, from.z) ? PROJECT : LEAVE_PADDING)
     const endSolid = !endClear && solid(to.x, to.z)
     // Inside furniture, determine its nearest side before testing reachability. In
     // a clearance margin, only consider reachable anchors with a clear physical approach.
