@@ -9,8 +9,8 @@
 //   deskOf(key)        the desk number (1-based) an agent sits at, or null
 //   select(key|null)   brings that agent's name tag forward and shows its task
 //   setOptions(o)      tags ('all' | 'active' | 'off'), tagLabel ('agent' | 'task' | 'project'),
-//                      breaks ('desk' | 'relax' | 'mingle'), camera, city, saver and daylight
-//                      (follow the hub's local time of day); any subset
+//                      breaks ('desk' | 'relax' | 'mingle'), camera, city, saver, daylight
+//                      (follow the hub's local time of day) and tree (Christmas tree); any subset
 //   setHub(hub)       swaps the interior and window view without rebuilding the live cast
 //   dispose()
 // onPick(key|null) fires when a person or desk (or empty floor) is clicked.
@@ -28,6 +28,8 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { loadCast, createCast } from './people.js'
 import { createTag, tagText } from './tags.js'
+import { createTree } from './tree.js'
+import { DEFAULT_HUB, hubById } from './hubs.js'
 
 const LIGHTMAP_SCALE = 4 // must match tools/build_office.py
 const BAKED_EXPOSURE = 2 ** 0.4 // Blender's view exposure (EXPOSURE stops in build_office.py)
@@ -118,7 +120,7 @@ export async function createOffice(host, { onPick }) {
   const { sun, hemi } = buildLight(scene, layout)
   let activeInterior = null
   let hubRequest = 0
-  const setHub = async ({ id, skyline, timeZone, baked }) => {
+  const setHub = async ({ id, skyline, timeZone, baked, tree: treeSpot }) => {
     const request = ++hubRequest
     let next = null
     if (!baked) {
@@ -160,6 +162,8 @@ export async function createOffice(host, { onPick }) {
     for (let i = 0; i < desks.length; i++) desks[i].setPose(poses[i])
     cast.changeFloor(next?.floor ?? newYorkFloor, castRoster)
     localTime = timeZone
+    spot = treeSpot
+    placeTree()
     applyDaylight(true)
     placeTags()
   }
@@ -205,6 +209,22 @@ export async function createOffice(host, { onPick }) {
     sun.shadow.needsUpdate = true
   }
   const clock = setInterval(applyDaylight, 60000)
+
+  // The optional Christmas tree, built the first time it is shown and moved to each office's
+  // own clear corner (hubs.js `tree`) when the office changes.
+  let tree = null
+  let showTree = false
+  let spot = hubById(DEFAULT_HUB).tree
+  const placeTree = () => {
+    if (showTree && !tree) {
+      tree = createTree()
+      scene.add(tree.group)
+    }
+    if (!tree) return
+    tree.group.visible = showTree
+    tree.group.position.set(spot[0], 0, spot[1])
+    sun.shadow.needsUpdate = true
+  }
 
   // Battery saver and a slow device both trade image quality for time: saver drops ambient
   // occlusion and renders at 1x pixels; `degraded` (raised by the render loop) does it in steps.
@@ -464,6 +484,7 @@ export async function createOffice(host, { onPick }) {
     pending = 0
     cast.update(dt)
     for (const desk of desks) desk.tick(now)
+    if (tree?.group.visible) tree.tick(now)
     placeTags()
     idleFrames = moving ? 0 : idleFrames + 1
     if (idleFrames % 3 === 0) sun.shadow.needsUpdate = true
@@ -512,6 +533,10 @@ export async function createOffice(host, { onPick }) {
       }
       if ('camera' in o) cameraMode = o.camera
       if ('city' in o) city = o.city
+      if ('tree' in o && o.tree !== showTree) {
+        showTree = o.tree
+        placeTree()
+      }
       if ('daylight' in o && o.daylight !== followTime) {
         followTime = o.daylight
         applyDaylight(true)
@@ -525,6 +550,7 @@ export async function createOffice(host, { onPick }) {
     },
     dispose() {
       clearInterval(clock)
+      tree?.dispose()
       onScreen.disconnect()
       run(false)
       resize.disconnect()
