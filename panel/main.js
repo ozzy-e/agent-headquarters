@@ -1,5 +1,6 @@
 import { watchAgents } from './agents.js'
 import { createOffice } from './office.js'
+import { graphicsReport } from './graphics-report.js'
 import { DEFAULT_HUB, HUBS, hubById } from './hubs.js'
 import { createTag, tagText } from './tags.js'
 
@@ -290,4 +291,15 @@ try {
   // The roster, counts and settings keep working without the 3D scene.
   $('status').textContent = `The office could not open: ${error?.message ?? error}. The Agents tab still lists your team.`
   console.error('[hq]', error)
+  // Say why, in the browser's words, so a report carries the cause.
+  graphicsReport().then((report) => {
+    console.warn(`[hq] graphics report\n${report}`)
+    const pre = document.createElement('pre')
+    pre.textContent = report
+    pre.style.cssText = 'margin:10px 0 0;padding:8px 10px;max-width:92%;overflow:auto;white-space:pre-wrap;text-align:left;font:11px/1.4 ui-monospace,monospace;background:rgba(255,255,255,.7);border-radius:6px;user-select:text;pointer-events:auto'
+    const status = $('status')
+    status.style.gridAutoFlow = 'row'
+    status.style.alignContent = 'center'
+    status.append(pre)
+  })
 }
