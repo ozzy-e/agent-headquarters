@@ -1,10 +1,12 @@
 {
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "agent-headquarters",
-  "publisher": "ozzy-e",
   "name": "Agent Headquarters",
-  "version": "0.2.7",
-  "description": "See your live Orca agents, including those on paired servers, at work in twelve US tech hub offices.",
+  "version": "0.2.8",
+  "description": "Your Orca agents at work in a 3D office. Every workspace becomes a person at a desk in one of twelve US tech hubs — New York, the Bay Area, Seattle, Austin and more — living its status: working agents type away, blocked ones sit waiting, finished ones take a break on the couch. Agents on your desktop and on every paired Orca server share one office, so one glance tells you who is busy, stuck or done.",
+  "author": { "name": "ozzy-e", "url": "https://github.com/ozzy-e" },
+  "repository": "https://github.com/ozzy-e/agent-headquarters",
   "engines": {
     "orca": ">=1.4.247"
   },
@@ -22,7 +24,7 @@
     },
     {
       "path": "docs/listing/bay-area.png",
-      "caption": "Bay Area: agents sit at their desks while finished ones take a break.",
+      "caption": "Bay Area: working agents at their desks while finished ones take a break.",
       "alt": "The Bay Area office in Agent Headquarters, with example agents."
     },
     {
