@@ -1,12 +1,36 @@
 {
   "manifestVersion": 2,
   "id": "agent-headquarters",
+  "publisher": "ozzy-e",
   "name": "Agent Headquarters",
   "version": "0.2.0",
   "description": "See your live Orca agents, including those on paired servers, at work in twelve US tech hub offices.",
   "engines": {
     "orca": ">=1.4.247"
   },
+  "license": "MIT",
+  "icon": "docs/listing/icon.png",
+  "cover": {
+    "path": "docs/listing/cover.jpg",
+    "alt": "The New York office in Agent Headquarters: three agents at their desks and on a break, with a Christmas tree."
+  },
+  "screenshots": [
+    {
+      "path": "docs/listing/seattle.png",
+      "caption": "Seattle: one of twelve tech hub offices.",
+      "alt": "The Seattle office in Agent Headquarters, with example agents."
+    },
+    {
+      "path": "docs/listing/bay-area.png",
+      "caption": "Bay Area: agents sit at their desks while finished ones take a break.",
+      "alt": "The Bay Area office in Agent Headquarters, with example agents."
+    },
+    {
+      "path": "docs/listing/settings.png",
+      "caption": "Settings: hubs, name tags, breaks, camera, local time of day and battery saver.",
+      "alt": "Agent Headquarters settings: hub picker, name tags, breaks, camera, local time of day and battery saver."
+    }
+  ],
   "execution": "trusted-worker",
   "pluginApi": 1,
   "contributes": {
