@@ -11,7 +11,7 @@ export const HUBS = [
   ['austin', 'Austin', 'Texas', 'software, semiconductors and startups', 'America/Chicago', [-3.8, -6.4]],
   ['boston', 'Boston', 'Massachusetts', 'biotech, robotics, AI and university research', 'America/New_York', [-9.2, 4.2]],
   ['dc', 'Washington, D.C.', 'D.C. and Virginia', 'cybersecurity, civic technology and cloud infrastructure', 'America/New_York', [3.6, -6.6]],
-  ['los-angeles', 'Los Angeles', 'California', 'games, entertainment technology and aerospace', 'America/Los_Angeles', [-9.2, 2.2]],
+  ['los-angeles', 'Los Angeles', 'California', 'games, entertainment technology and aerospace', 'America/Los_Angeles', [3.2, -6.4]],
   ['research-triangle', 'Research Triangle', 'North Carolina', 'enterprise software, biotech and university research', 'America/New_York', [3.2, -6.4]],
   ['denver-boulder', 'Denver / Boulder', 'Colorado', 'software, aerospace and startups', 'America/Denver', [3.2, -6.4]],
   ['dallas-fort-worth', 'Dallas–Fort Worth', 'Texas', 'enterprise IT, telecommunications and data centers', 'America/Chicago', [3.2, -6.4]],
