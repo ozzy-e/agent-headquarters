@@ -76,6 +76,12 @@ workspaces and their agents to build the roster, including agent tasks and works
 The worker does not write to Orca or send commands to terminals. If the all-workspace snapshot
 is unavailable, the panel falls back to the focused workspace.
 
+Agents on Orca servers your desktop is paired with (`orca environment list`) don't reach plugins
+through Orca's plugin API, so the worker also runs the `orca` command that ships with Orca:
+`orca environment list --json`, then `orca agent list --json --environment <server>` for each
+server, about every 10 seconds while the panel is open. Both are read-only. Those agents show
+up next to local ones; their "for N min" counts from their last update.
+
 Settings are stored in the panel's local storage when available; otherwise they last only
 for the current session. Inspect the source and Orca's approval prompt before installing.
 

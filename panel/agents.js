@@ -20,10 +20,12 @@ const AGENT_NAMES = {
 }
 
 // How long one roster read may take before it counts as failed, and how often to re-read even
-// without events, in case the host never reports an agent's exit.
+// without events, in case the host never reports an agent's exit. Agents on paired servers send
+// no events at all, so while there are any the roster is re-read every few seconds instead.
 const SNAPSHOT_TIMEOUT = 10000
 const HOST_TIMEOUT = 8000
 const RESYNC_EVERY = 60000
+const SERVER_POLL = 10000
 
 export function watchAgents(onChange) {
   /** @type {Map<string, ReturnType<typeof normalize>>} */
@@ -32,6 +34,8 @@ export function watchAgents(onChange) {
   let stopped = false
   let loading = Promise.resolve()
   let inFlight = false
+  let loadedAt = 0
+  let servers = false
 
   const emit = () => onChange([...byKey.values()])
 
@@ -39,9 +43,11 @@ export function watchAgents(onChange) {
     if (stopped) return
     inFlight = true
     try {
-      const rows = await readAll()
+      const roster = await readAll()
       if (stopped) return
-      byKey = new Map(rows.map((row) => [row.key, row]))
+      byKey = new Map(roster.rows.map((row) => [row.key, row]))
+      servers = roster.servers
+      loadedAt = Date.now()
       emit()
     } catch (error) {
       console.warn(`[hq] roster unavailable (${error?.code ?? error})`)
@@ -73,7 +79,9 @@ export function watchAgents(onChange) {
     orca.on('workspace.changed', refresh),
   ]
   refresh()
-  const resync = setInterval(() => document.hidden || refresh(), RESYNC_EVERY)
+  const resync = setInterval(() => {
+    if (!document.hidden && (servers || Date.now() - loadedAt >= RESYNC_EVERY)) refresh()
+  }, SERVER_POLL)
 
   return () => {
     stopped = true
@@ -94,9 +102,10 @@ async function readAll() {
   try {
     const answer = await orca.plugin.request('office.snapshot', {}, { timeoutMs: SNAPSHOT_TIMEOUT })
     const agents = answer?.agents ?? answer?.output?.agents ?? []
+    const servers = (answer?.servers ?? answer?.output?.servers ?? []).length > 0
     if (source === 'focused') console.warn('[hq] all-workspace roster available again')
     source = 'all'
-    return keyed(agents)
+    return { rows: keyed(agents), servers }
   } catch (error) {
     // No worker (not approved or not running): the focused workspace is still readable here.
     useSource('focused', `[hq] all-workspace roster unavailable (${error?.code ?? error}); showing the focused workspace`)
@@ -105,7 +114,7 @@ async function readAll() {
       orca.host.call('agents.list', {}, { signal }),
       orca.host.call('workspace.readContext', {}, { signal }).catch(() => null),
     ])
-    return keyed(
+    const rows = keyed(
       agents.map((agent) => ({
         ...agent,
         workspaceId: context?.workspaceId ?? 'focused',
@@ -113,6 +122,7 @@ async function readAll() {
         branch: context?.branch ?? null,
       })),
     )
+    return { rows, servers: false }
   }
 }
 

@@ -1,5 +1,8 @@
 // Reads every agent on this Orca host for the HQ panel. A panel can only list the agents of the
-// focused workspace; a worker can list every workspace and ask each one for its agents.
+// focused workspace; a worker can list every workspace and ask each one for its agents. Agents on
+// Orca servers this desktop is paired with are read through the `orca` command (servers.js).
+
+import { createServerReader } from './servers.js'
 
 // One slow workspace must not hold up the whole roster, and a host with many workspaces should
 // not get every request at once.
@@ -8,15 +11,24 @@ const CONCURRENCY = 6
 
 /** @param {import('orca/worker').OrcaWorkerApi} orca */
 export default function activate(orca) {
-  orca.panels.handle('office.snapshot', (_input, context) => readOffice(orca, context?.signal))
+  const readServers = createServerReader(undefined, (line) => orca.log(line))
+  orca.panels.handle('office.snapshot', (_input, context) => readOffice(orca, readServers, context?.signal))
 }
 
 /**
+ * `servers` names the paired servers whose agents are included: they send no events, so the
+ * panel polls while there are any.
  * @param {import('orca/worker').OrcaWorkerApi} orca
+ * @param {(signal?: AbortSignal) => Promise<{ servers: string[], agents: OfficeAgent[] }>} readServers
  * @param {AbortSignal | undefined} signal aborts when the panel stops waiting
- * @returns {Promise<{ agents: OfficeAgent[] }>}
+ * @returns {Promise<{ agents: OfficeAgent[], servers: string[] }>}
  */
-async function readOffice(orca, signal) {
+export async function readOffice(orca, readServers, signal) {
+  const [local, remote] = await Promise.all([readLocal(orca, signal), readServers(signal)])
+  return { agents: [...local, ...remote.agents], servers: remote.servers }
+}
+
+async function readLocal(orca, signal) {
   const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true }, { signal })
   // Without status (older hosts) every workspace is asked; with it, only ones with terminals.
   const live = workspaces.filter((w) => (w.status?.terminalCount ?? 1) > 0)
@@ -29,7 +41,7 @@ async function readOffice(orca, signal) {
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, live.length) }, readNext))
-  return { agents: perWorkspace.flat().filter(Boolean) }
+  return perWorkspace.flat().filter(Boolean)
 }
 
 async function readWorkspace(orca, workspace, signal) {
@@ -59,5 +71,6 @@ async function readWorkspace(orca, workspace, signal) {
  *   state: 'working' | 'blocked' | 'waiting' | 'done', stateStartedAt: number,
  *   sessionId?: string | null, task?: { title: string } | null,
  *   workspaceId: string, workspaceName: string, project: string | null, branch: string | null,
+ *   server?: string,
  * }} OfficeAgent
  */
