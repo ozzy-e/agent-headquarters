@@ -1,4 +1,5 @@
-// Live roster of every agent on this Orca host, normalized for the office.
+// Live roster of every agent on this Orca host and the Orca servers it is paired with, normalized
+// for the office.
 //
 // watchAgents(onChange) calls onChange(agents) with the full list whenever it changes and
 // returns a function that stops watching. Each agent:

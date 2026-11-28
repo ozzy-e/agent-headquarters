@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
-  "id": "hq-office",
+  "id": "agent-headquarters",
   "name": "Agent Headquarters",
-  "version": "0.1.0",
-  "description": "See your live Orca agents at work in twelve US tech hub offices.",
+  "version": "0.2.0",
+  "description": "See your live Orca agents, including those on paired servers, at work in twelve US tech hub offices.",
   "engines": {
     "orca": ">=1.4.247"
   },
@@ -12,7 +12,7 @@
   "contributes": {
     "panels": [
       {
-        "id": "hq-office",
+        "id": "office",
         "title": "Agent Headquarters",
         "icon": "bot",
         "entry": "panel/index.html"

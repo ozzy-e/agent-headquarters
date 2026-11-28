@@ -1,5 +1,7 @@
-// The office: a Manhattan loft floor built and lit in Blender (tools/build_office.py), seen
-// isometrically with the ceiling and the two near walls cut away; one desk and one person per agent.
+// The office: a Manhattan loft floor built and lit in Blender (tools/build_office.py), or one of
+// eleven hub offices built in Three.js (hub-interior.js), seen isometrically with the ceiling and
+// the two near walls cut away; one person per agent, at one of twelve desks or hot-desking in the
+// hangouts once the desks are taken.
 //
 // createOffice(host, { onPick }) renders into `host` and resolves once the office is built:
 //   setAgents(agents)  seats agents ({ key, state, workspace }) at desks; a desk keeps its agent for

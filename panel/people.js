@@ -5,8 +5,10 @@
 //                            the agent works or needs you, and hangs out in the office's social
 //                            places when it is done: sitting in a lounge, at a café table, or
 //                            standing at the coffee bar or a game, now and then moving on to
-//                            another. They walk out when the agent goes away. On the first sync
-//                            everyone is simply placed, so opening the panel is not a parade.
+//                            another. Agents without a desk (desk: null) hot-desk in those
+//                            places whatever their state, while one is free. They walk out when
+//                            the agent goes away. On the first sync everyone is simply placed,
+//                            so opening the panel is not a parade.
 //   update(dt)               advance animation and walking
 //   head(key)                world position of that person's head, or null
 //   changeFloor(floor, roster) relocates the existing cast when an office plan changes

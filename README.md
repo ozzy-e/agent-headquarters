@@ -35,19 +35,30 @@ Screenshots use example agent data.
 
 ## Install
 
-Clone or download this repository on the machine running Orca, then run:
+From GitHub (the repository is private, so the machine running Orca needs Git access to it, for
+example `gh auth login` followed by `gh auth setup-git`):
+
+```sh
+orca plugin install ozzy-e/agent-headquarters
+```
+
+Or from a local copy of this repository:
 
 ```sh
 orca plugin install /path/to/agent-headquarters
 ```
 
-Orca displays the plugin's requested access and an approval command. Review the source and
-grants, then run the command Orca provides to approve it. Once this repository is published,
-Orca also supports installing directly from its GitHub `owner/repository` or Git URL with
-`orca plugin install`. The installed version is pinned to a commit.
+Orca shows the access the plugin asks for and prints an approval command ending in
+`--approve ap1-…`; review the source and grants, then run that command. The installed version is
+pinned to a commit: run the install again to update.
 
-Open **Agent Headquarters** in Orca's right sidebar. You can also use `orca plugin list` to find
-its plugin key, then run `orca plugin open <plugin-key>`. An open workspace is required.
+Open **Agent Headquarters** in Orca's right sidebar, or run
+`orca plugin open ozzy-e.agent-headquarters` (`orca plugin list` shows the key of your copy). An
+open workspace is required.
+
+If your agents run on an Orca server your desktop is paired with (it appears under
+`orca host list` as `orca server <name>`), install the plugin on the desktop: it reads the
+server's agents for you (see [Access and privacy](#access-and-privacy)).
 
 ## Using the office
 
@@ -112,13 +123,15 @@ HTML/Three.js panel; use the desktop app to check the actual scene.
 | Path | Purpose |
 |---|---|
 | `worker/main.js`, `panel/agents.js` | Workspace snapshots and live agent roster. |
+| `worker/servers.js` | Agents on paired Orca servers, read with the `orca` command. |
 | `panel/main.js`, `panel/index.html`, `panel/tags.js` | Controls, details, and name tags. |
-| `panel/office.js`, `panel/people.js` | Scene, camera, picking, avatars, and movement. |
-| `panel/hubs.js`, `panel/hub-interior.js`, `panel/hub-programs.js` | Hub catalog and alternate office layouts. |
+| `panel/office.js`, `panel/people.js` | Scene, camera, picking, avatars, lighting, and movement. |
+| `panel/hubs.js`, `panel/hub-interior.js`, `panel/hub-programs.js` | Hub catalog and the eleven offices built in Three.js. |
 | `panel/hub-commons.js`, `panel/hub-navigation.js` | Social areas and walking routes. |
-| `panel/assets/`, `panel/vendor/three/` | Models, textures, city art, and vendored Three.js. |
-| `tools/` | Office and avatar build scripts and model sources. |
+| `panel/assets/`, `panel/vendor/three/` | Models, textures, the twelve city skylines, and vendored Three.js. |
+| `tools/` | New York office and avatar build scripts and model sources. |
 | `test/` | Worker tests, run by `orca plugin test .`. |
+| `docs/images/` | README screenshots. |
 
 The New York office is built with Blender from `panel/assets/office/layout.json` and
 `tools/build_office.py`; the other offices are built in Three.js. To rebuild New York
