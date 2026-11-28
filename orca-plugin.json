@@ -3,7 +3,7 @@
   "id": "agent-headquarters",
   "publisher": "ozzy-e",
   "name": "Agent Headquarters",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "See your live Orca agents, including those on paired servers, at work in twelve US tech hub offices.",
   "engines": {
     "orca": ">=1.4.247"

@@ -10,6 +10,8 @@
 #     --compress quantize --texture-compress webp --texture-size 1024 --simplify false --join false --flatten false
 #   npx @gltf-transform/cli optimize <out>/motion/X.glb panel/assets/motion/X.glb \
 #     --compress meshopt --simplify false --join false --flatten false --instance false
+#   node tools/glb-to-gltf.mjs panel/assets/people/*.glb panel/assets/motion/*.glb   # ship text, not binary
+#   rm panel/assets/people/*.glb panel/assets/motion/*.glb
 #
 # Clips keep tracks for facial and nub bones the avatars lack; panel/people.js drops them on load.
 import bpy, os, sys

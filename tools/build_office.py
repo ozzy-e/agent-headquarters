@@ -5,7 +5,7 @@
 #   Blender -b -P tools/build_office.py -- bake [SIZE SAMPLES]
 #   Blender -b -P tools/build_office.py -- facade [SIZE SAMPLES]
 #
-# Bake writes panel/assets/office/room.glb (static room, UV1 = lightmap UVs), props.glb (plants,
+# Bake writes panel/assets/office/room.gltf (static room, UV1 = lightmap UVs), props.gltf (plants,
 # lit live) and lightmap.jpg (irradiance / LIGHTMAP_SCALE, sRGB-encoded). Sources: tools/src (from
 # tools/fetch_sources.sh), tools/models (CC0 models, compressed) and the panel's task chair.
 # Coordinates in the layout are three.js (+y up); P() converts them to Blender (+z up).
@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SRC = os.path.join(HERE, "src")
 MODELS = os.path.join(HERE, "models")
-CHAIR = os.path.join(REPO, "panel", "assets", "models", "task_chair.glb")
+CHAIR = os.path.join(REPO, "panel", "assets", "models", "task_chair.gltf")
 OUT = os.path.join(REPO, "panel", "assets", "office")
 LAYOUT = json.load(open(os.path.join(OUT, "layout.json")))
 LIGHTMAP_SCALE = 4.0  # irradiance stored as value / scale, so bright sun patches don't clip
@@ -385,7 +385,7 @@ def build(M):
         beanbag(M, (lg["x"] + dx, lg["z"] + dz), M[colour])
     box("media_console", 0.46, 0.42, 1.85, (lg["x"] - 1.5, 0, lg["z"]), M["oak"], 0.02)
     screen(M, lg["x"] - 1.52, 0.54, lg["z"], 1.6, 0.88, math.pi / 2)
-    model(os.path.join(MODELS, "modern_coffee_table_01.glb"), (lg["x"] + 0.05, 0.012, lg["z"]), 0, 0.9)
+    model(os.path.join(MODELS, "modern_coffee_table_01.gltf"), (lg["x"] + 0.05, 0.012, lg["z"]), 0, 0.9)
 
     # Money trees along the cutaway and street walls.
     for (px, pz) in ((L + 0.5, F - 0.5), (R - 0.45, -4.25)):
@@ -474,7 +474,7 @@ def library(M, left, lib):
     x = left + 0.65
     box("reading_rug", 1.28, 0.012, 3.65, (x, 0, 0.1), M["booth"])
     for z in lib["chairs"]:
-        model(os.path.join(MODELS, "modern_arm_chair_01.glb"), (x, 0.012, z), math.pi / 2)
+        model(os.path.join(MODELS, "modern_arm_chair_01.gltf"), (x, 0.012, z), math.pi / 2)
     cyl("reading_table_base", 0.17, 0.15, 0.04, (x, 0.012, 0.1), M["steel"])
     cyl("reading_table_post", 0.027, 0.027, 0.46, (x, 0.052, 0.1), M["steel"])
     cyl("reading_table_top", 0.29, 0.29, 0.04, (x, 0.49, 0.1), M["oak"])
@@ -825,7 +825,7 @@ def desk(M, bx, bz, dk, i):
     if i % 2 == 0:
         box("notebook", 0.22, 0.012, 0.16, w(-0.25, top, 0.5), M["paper"], 0.002, 0.2)
     else:
-        model(os.path.join(MODELS, "potted_plant_04.glb"), w(0.05, top, -0.62), 0, where="props")
+        model(os.path.join(MODELS, "potted_plant_04.gltf"), w(0.05, top, -0.62), 0, where="props")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -929,10 +929,10 @@ def bake(size, samples, facade_only=False):
     cycles(samples)
     if not facade_only:
         room = bake_group("static", "room", size)
-        export("room.glb", [room])
-        export("props.glb", [o for o in collection("props").objects if o.type == "MESH"])
+        export("room.gltf", [room])
+        export("props.gltf", [o for o in collection("props").objects if o.type == "MESH"])
     around = bake_group("surround", "surround", size)
-    export("surround.glb", [around])
+    export("surround.gltf", [around])
 
 
 def bake_group(where, name, size):
@@ -996,13 +996,14 @@ def bake_group(where, name, size):
 
 
 def export(name, objects):
-    """Exports to a scratch GLB, then compresses it into the panel: 1024px WebP textures, quantized
+    """Exports to a scratch GLB, then compresses it into the panel as embedded glTF: 1024px WebP textures, quantized
     geometry, and every vertex attribute kept (the lightmap UVs are used only by the panel, so a
     pruning pass would drop them)."""
     bpy.ops.object.select_all(action="DESELECT")
     for o in objects:
         o.select_set(True)
-    scratch = os.path.join(bpy.app.tempdir or "/tmp", name)
+    stem = name[: -len(".gltf")]
+    scratch = os.path.join(bpy.app.tempdir or "/tmp", stem + ".glb")
     bpy.ops.export_scene.gltf(
         filepath=scratch,
         export_format="GLB",
@@ -1015,11 +1016,14 @@ def export(name, objects):
         export_cameras=False,
     )
     subprocess.run(
-        ["npx", "-y", "@gltf-transform/cli", "optimize", scratch, os.path.join(OUT, name),
+        ["npx", "-y", "@gltf-transform/cli", "optimize", scratch, os.path.join(OUT, stem + ".glb"),
          "--compress", "quantize", "--texture-compress", "webp", "--texture-size", "1024",
          "--prune-attributes", "false"],
         check=True,
     )
+    # The plugin ships text, not binary files (see tools/glb-to-gltf.mjs).
+    subprocess.run(["node", os.path.join(HERE, "glb-to-gltf.mjs"), os.path.join(OUT, stem + ".glb")], check=True)
+    os.remove(os.path.join(OUT, stem + ".glb"))
 
 
 def main():

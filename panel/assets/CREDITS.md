@@ -6,13 +6,13 @@ under the MIT license (`people/LICENSE.md`, Copyright (c) 2020 Microsoft): avata
 motion capture clips in `motion/` (`m_` and `f_` rigs). They were converted with
 `tools/export_rocketbox.py` and compressed with gltf-transform.
 
-The office itself (`office/room.glb`, `office/surround.glb`, `office/props.glb` and their lightmaps) is built and lit in
+The office itself (`office/room.gltf`, `office/surround.gltf`, `office/props.gltf` and their lightmaps) is built and lit in
 Blender by `tools/build_office.py` from the public-domain (CC0 1.0) sources below. No attribution
 is required; it is given anyway.
 
 | Used for | Source | Author |
 |---|---|---|
-| Task chairs (`models/task_chair.glb`) | [Innerscene: Office task chair with mesh back and armrests](https://www.innerscene.com/tools/library/3d-parts/office-task-chair-with-mesh-back-and-armrests-73dc5abe) (CC0) | Innerscene |
+| Task chairs (`models/task_chair.gltf`) | [Innerscene: Office task chair with mesh back and armrests](https://www.innerscene.com/tools/library/3d-parts/office-task-chair-with-mesh-back-and-armrests-73dc5abe) (CC0) | Innerscene |
 | Coffee table | [Poly Haven: Modern Coffee Table 01](https://polyhaven.com/a/modern_coffee_table_01) | Amin |
 | Library armchairs | [Poly Haven: Modern Arm Chair 01](https://polyhaven.com/a/modern_arm_chair_01) | Vibrant Nordic |
 | Money trees | [Poly Haven: Pachira Aquatica 01](https://polyhaven.com/a/pachira_aquatica_01) | Rico Cilliers, Rob Tuytel |
@@ -33,10 +33,7 @@ authors, `panel/vendor/three/LICENSE`), including meshoptimizer's decoder (MIT, 
 Kapoulkine).
 
 Models were converted from Poly Haven's 1k glTF (and Innerscene's GLB) with
-`gltf-transform optimize --compress quantize --texture-compress webp --texture-size 1024`.
-They load without any decoder.
-
-Those vendored files are the upstream npm release builds, unmodified. The meshoptimizer decoder
-embeds WebAssembly (clang / wasi-sdk, meshoptimizer 1.1); its sources and build are at
-[meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT). The motion clips in `motion/` use
-EXT_meshopt_compression, so the decoder is required.
+`gltf-transform optimize --compress quantize --texture-compress webp --texture-size 1024`, then
+rewritten as text `.gltf` files with their data embedded (`tools/glb-to-gltf.mjs`), because the
+plugin directory accepts no binary files. The motion clips use meshopt compression, which the
+vendored decoder reads; the other models need no decoder.

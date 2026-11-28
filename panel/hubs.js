@@ -20,7 +20,7 @@ export const HUBS = [
 ].map(([id, shortName, region, knownFor, timeZone, tree]) => ({
   id, shortName, region, knownFor, timeZone, tree,
   skyline: `./assets/cities/${id}.svg`,
-  // New York's floor is built and lit in Blender (office/room.glb); the others are built live.
+  // New York's floor is built and lit in Blender (office/room.gltf); the others are built live.
   baked: id === DEFAULT_HUB,
 }))
 

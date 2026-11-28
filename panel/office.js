@@ -15,7 +15,7 @@
 //   dispose()
 // onPick(key|null) fires when a person or desk (or empty floor) is clicked.
 //
-// The room's light is baked: room.glb carries a second UV set for lightmap.jpg, which holds
+// The room's light is baked: room.gltf carries a second UV set for lightmap.jpg, which holds
 // irradiance / LIGHTMAP_SCALE. Baked surfaces take no live lights; people, chairs, plants and the
 // desk lamps do.
 
@@ -604,10 +604,10 @@ async function loadKit(renderer, layout) {
     return scene
   }
   const [room, surround, props, chair, lightmap, surroundLightmap, skyline] = await Promise.all([
-    model('./assets/office/room.glb', false),
-    model('./assets/office/surround.glb', false),
-    model('./assets/office/props.glb'),
-    model('./assets/models/task_chair.glb'),
+    model('./assets/office/room.gltf', false),
+    model('./assets/office/surround.gltf', false),
+    model('./assets/office/props.gltf'),
+    model('./assets/models/task_chair.gltf'),
     textures.loadAsync('./assets/office/lightmap.jpg'),
     textures.loadAsync('./assets/office/surround_lightmap.jpg'),
     new THREE.ImageLoader().loadAsync('./assets/cities/new-york.svg'),

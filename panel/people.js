@@ -73,7 +73,7 @@ const BREAKS = {
 export async function loadCast(gltf) {
   const avatars = await Promise.all(
     AVATARS.map(async (name) => {
-      const { scene } = await gltf.loadAsync(`./assets/people/${name}.glb`)
+      const { scene } = await gltf.loadAsync(`./assets/people/${name}.gltf`)
       scene.traverse((o) => {
         if (!o.isMesh) return
         o.castShadow = true
@@ -90,7 +90,7 @@ export async function loadCast(gltf) {
     motion[gender] = Object.fromEntries(
       await Promise.all(
         CLIPS.map(async (id) => {
-          const { animations } = await gltf.loadAsync(`./assets/motion/${gender}_${id}.glb`)
+          const { animations } = await gltf.loadAsync(`./assets/motion/${gender}_${id}.gltf`)
           const clip = animations[0]
           clip.name = id
           return [id, clip]
