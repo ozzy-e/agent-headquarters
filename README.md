@@ -35,8 +35,7 @@ Screenshots use example agent data.
 
 ## Install
 
-From GitHub (the repository is private, so the machine running Orca needs Git access to it, for
-example `gh auth login` followed by `gh auth setup-git`):
+From GitHub:
 
 ```sh
 orca plugin install ozzy-e/agent-headquarters
@@ -155,17 +154,16 @@ project's license. See [asset credits](panel/assets/CREDITS.md) for each source.
 
 ## Publishing
 
-The repository must be public for anyone else to install the plugin. To publish a release:
-
-```sh
-orca plugin validate .
-git tag v0.2.0            # must match the manifest's version
-orca plugin release-entry .
-```
-
-Add the `orca-plugin` topic on GitHub, then submit the printed entry to the
-[community catalog](https://github.com/stablyai/orca-community-plugins). The
+There is no submission form: the [community directory](https://orca.dev/plugins/add) lists any
+public GitHub repository that has the `orca-plugin` topic, a `vX.Y.Z` tag matching the manifest's
+version, a LICENSE file and a passing manifest, usually within an hour. Our status page is
+[orca.dev/plugins/ozzy-e/agent-headquarters](https://orca.dev/plugins/ozzy-e/agent-headquarters).
+The
 [listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md)
 requires a free plugin, the publisher to be the repository owner, no tracking and no obfuscated
-code. Listing-ready images live in `docs/listing/` (1600×1000: a cover and three screenshots);
+code. Listing-ready images live in `docs/listing/` (the manifest's icon, cover and screenshots);
 `docs/images/` holds the README's 900×900 shots.
+
+For a new release: bump `version` in `orca-plugin.json`, run `orca plugin validate .`, commit and
+push, then `git tag vX.Y.Z && git push origin vX.Y.Z`. A version, once listed, never changes:
+don't move a tag.
