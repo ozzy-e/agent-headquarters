@@ -287,6 +287,7 @@ try {
   $('status').remove()
   render()
 } catch (error) {
-  $('status').textContent = `The office could not open: ${error?.message ?? error}`
+  // The roster, counts and settings keep working without the 3D scene.
+  $('status').textContent = `The office could not open: ${error?.message ?? error}. The Agents tab still lists your team.`
   console.error('[hq]', error)
 }

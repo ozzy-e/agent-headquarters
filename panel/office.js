@@ -75,6 +75,31 @@ const daylightAt = (timeZone, date = new Date()) => {
   return THREE.MathUtils.smoothstep(hour, 5.5, 8) * (1 - THREE.MathUtils.smoothstep(hour, 17, 19.5))
 }
 
+// A GPU renderer, trying progressively plainer set-ups: some machines and Orca builds refuse a
+// multisampled context, or have WebGPU but no usable adapter. Each failure is logged.
+async function createRenderer() {
+  const attempts = [
+    ['WebGPU or WebGL 2', { antialias: true, alpha: true }],
+    ['without antialiasing', { antialias: false, alpha: true }],
+    ['WebGL 2 only, without antialiasing', { forceWebGL: true, antialias: false, alpha: true }],
+  ]
+  let last
+  for (const [label, options] of attempts) {
+    const renderer = new THREE.WebGPURenderer(options)
+    try {
+      await renderer.init()
+      return renderer
+    } catch (error) {
+      last = error
+      console.warn(`[hq] graphics (${label}) failed:`, error?.message ?? error)
+      try {
+        renderer.dispose()
+      } catch {}
+    }
+  }
+  throw new Error(`This Orca gave the panel no usable graphics (neither WebGPU nor WebGL 2): ${last?.message ?? last}`)
+}
+
 export async function createOffice(host, { onPick }) {
   const layout = await (await fetch('./assets/office/layout.json')).json()
   const newYorkFloor = {
@@ -85,8 +110,7 @@ export async function createOffice(host, { onPick }) {
   }
   const newYorkDesks = layout.benches.rows.flatMap((z) => layout.benches.xs.map((x) => ({ x, z, yaw: Math.PI })))
 
-  const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: true })
-  await renderer.init()
+  const renderer = await createRenderer()
   renderer.setClearColor(0x000000, 0)
   const FULL_PIXEL_RATIO = Math.min(devicePixelRatio, 1.5)
   renderer.setPixelRatio(FULL_PIXEL_RATIO)
