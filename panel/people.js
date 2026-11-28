@@ -585,9 +585,6 @@ export function createCast(scene, kit, floor) {
     dispose() {
       for (const person of people.values()) remove(person)
     },
-    get count() {
-      return people.size
-    },
     // Someone is walking, turning, sitting down or standing up; the office renders smoother then.
     get moving() {
       for (const person of people.values()) if (MOVING.has(person.mode)) return true

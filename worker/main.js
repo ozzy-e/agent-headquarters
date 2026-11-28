@@ -23,7 +23,7 @@ export default function activate(orca) {
  * @param {AbortSignal | undefined} signal aborts when the panel stops waiting
  * @returns {Promise<{ agents: OfficeAgent[], servers: string[] }>}
  */
-export async function readOffice(orca, readServers, signal) {
+async function readOffice(orca, readServers, signal) {
   const [local, remote] = await Promise.all([readLocal(orca, signal), readServers(signal)])
   return { agents: [...local, ...remote.agents], servers: remote.servers }
 }

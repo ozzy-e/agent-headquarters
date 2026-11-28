@@ -17,7 +17,6 @@ is required; it is given anyway.
 | Library armchairs | [Poly Haven: Modern Arm Chair 01](https://polyhaven.com/a/modern_arm_chair_01) | Vibrant Nordic |
 | Money trees | [Poly Haven: Pachira Aquatica 01](https://polyhaven.com/a/pachira_aquatica_01) | Rico Cilliers, Rob Tuytel |
 | Desk plants | [Poly Haven: Potted Plant 04](https://polyhaven.com/a/potted_plant_04) | James Ray Cock |
-| Spare plant source (`tools/models/potted_plant_02.glb`, not used by the current build) | [Poly Haven: Potted Plant 02](https://polyhaven.com/a/potted_plant_02) | Rico Cilliers |
 | Floor | [Poly Haven: Brushed Concrete](https://polyhaven.com/a/brushed_concrete) | Dario Barresi, Dimitrios Savva |
 | Walls | [Poly Haven: Whitewashed Brick](https://polyhaven.com/a/whitewashed_brick) | Charlotte Baglioni |
 | Building facade | [Poly Haven: Brick Wall 001](https://polyhaven.com/a/brick_wall_001) | Dimitrios Savva, Rob Tuytel |

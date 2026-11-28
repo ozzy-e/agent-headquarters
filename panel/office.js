@@ -517,7 +517,6 @@ export async function createOffice(host, { onPick }) {
       selectedKey = key
       for (const [k, entry] of tags) entry.tag.el.classList.toggle('selected', k === key)
     },
-    capacity: desks.length,
     setOptions(o) {
       if ('tags' in o) {
         tagMode = o.tags
