@@ -75,13 +75,29 @@ const daylightAt = (timeZone, date = new Date()) => {
   return THREE.MathUtils.smoothstep(hour, 5.5, 8) * (1 - THREE.MathUtils.smoothstep(hour, 17, 19.5))
 }
 
-// A GPU renderer, trying progressively plainer set-ups: some machines and Orca builds refuse a
-// multisampled context, or have WebGPU but no usable adapter. Each failure is logged.
+// Whether WebGPU really works here: an adapter, and a canvas that hands out a WebGPU context.
+// three.js otherwise discovers a broken WebGPU halfway through start-up and falls back to WebGL 2
+// on the same canvas, which a canvas that WebGPU has claimed refuses (Orca on some Macs: "Cannot
+// read properties of null (reading 'getSupportedExtensions')"). Probing on a scratch canvas lets
+// us start WebGL 2 on a clean one instead.
+async function webgpuWorks() {
+  try {
+    if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) return false
+    return Boolean(document.createElement('canvas').getContext('webgpu'))
+  } catch {
+    return false
+  }
+}
+
+// A GPU renderer: WebGPU when it works, else WebGL 2, and if that still fails, WebGL 2 without
+// antialiasing. Each failure is logged.
 async function createRenderer() {
+  const gpu = await webgpuWorks()
+  if (!gpu) console.warn('[hq] WebGPU is not usable here; using WebGL 2')
   const attempts = [
-    ['WebGPU or WebGL 2', { antialias: true, alpha: true }],
-    ['without antialiasing', { antialias: false, alpha: true }],
-    ['WebGL 2 only, without antialiasing', { forceWebGL: true, antialias: false, alpha: true }],
+    ...(gpu ? [['WebGPU', { antialias: true, alpha: true }]] : []),
+    ['WebGL 2', { forceWebGL: true, antialias: true, alpha: true }],
+    ['WebGL 2 without antialiasing', { forceWebGL: true, antialias: false, alpha: true }],
   ]
   let last
   for (const [label, options] of attempts) {
