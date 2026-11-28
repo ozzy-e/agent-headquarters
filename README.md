@@ -71,9 +71,11 @@ server's agents for you (see [Access and privacy](#access-and-privacy)).
   move between agents. Press Escape or use × to close them.
 - The **Agents** tab shows the live roster. With more than twelve agents, those without a desk
   hot-desk in the lounge and café while seats last; the roster lists everyone either way.
-  **Settings** controls tags, breaks, camera, skyline, local time of day, and battery saver.
-  With **Local time of day** on, dusk and night follow the office's city: the sun sets, the
-  windows and sky go dark, and the room keeps its indoor lights.
+  **Settings** controls tags, breaks, camera, skyline, local time of day, Christmas tree, and
+  battery saver. With **Local time of day** on, dusk and night follow the office's city: the sun
+  sets, the windows and sky go dark, and the room keeps its indoor lights. **Christmas tree**
+  puts a decorated tree with twinkling lights and presents in a clear corner of every office,
+  away from the walking routes.
 - Name tags can show the agent, task, or project, and can be limited to busy agents or hidden.
   Finished agents have a quiet name-only tag.
 
