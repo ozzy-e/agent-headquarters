@@ -152,3 +152,20 @@ free to use, change and share, including commercially: the people and motion are
 Rocketbox (MIT), three.js and meshoptimizer are MIT, the furniture, plants and textures are CC0
 (Poly Haven, Innerscene), and the twelve city skylines are original illustrations under this
 project's license. See [asset credits](panel/assets/CREDITS.md) for each source.
+
+## Publishing
+
+The repository must be public for anyone else to install the plugin. To publish a release:
+
+```sh
+orca plugin validate .
+git tag v0.2.0            # must match the manifest's version
+orca plugin release-entry .
+```
+
+Add the `orca-plugin` topic on GitHub, then submit the printed entry to the
+[community catalog](https://github.com/stablyai/orca-community-plugins). The
+[listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md)
+requires a free plugin, the publisher to be the repository owner, no tracking and no obfuscated
+code. Listing-ready images live in `docs/listing/` (1600×1000: a cover and three screenshots);
+`docs/images/` holds the README's 900×900 shots.

@@ -35,3 +35,8 @@ Kapoulkine).
 Models were converted from Poly Haven's 1k glTF (and Innerscene's GLB) with
 `gltf-transform optimize --compress quantize --texture-compress webp --texture-size 1024`.
 They load without any decoder.
+
+Those vendored files are the upstream npm release builds, unmodified. The meshoptimizer decoder
+embeds WebAssembly (clang / wasi-sdk, meshoptimizer 1.1); its sources and build are at
+[meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT). The motion clips in `motion/` use
+EXT_meshopt_compression, so the decoder is required.
