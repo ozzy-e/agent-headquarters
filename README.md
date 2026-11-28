@@ -167,3 +167,5 @@ code. Listing-ready images live in `docs/listing/` (the manifest's icon, cover a
 For a new release: bump `version` in `orca-plugin.json`, run `orca plugin validate .`, commit and
 push, then `git tag vX.Y.Z && git push origin vX.Y.Z`. A version, once listed, never changes:
 don't move a tag.
+
+License notices for all bundled third-party code: [NOTICE.md](NOTICE.md).
