@@ -45,7 +45,6 @@
         background: linear-gradient(180deg, #0d1627, #1f2c44 35%, #364357);
         opacity: calc(1 - var(--daylight, 1));
       }
-      .backdrop svg,
       .backdrop img {
         position: absolute;
         top: 0;
@@ -53,17 +52,13 @@
         width: clamp(min(95vh, 165vw, 800px), 100%, min(150vh, 1260px));
         height: min(25vh, 210px);
         transform: translateX(-50%);
-        color: #3e607e;
         mask-image: linear-gradient(90deg, transparent, #000 9%, #000 91%, transparent),
           linear-gradient(#000 72%, transparent);
         mask-composite: intersect;
-      }
-      .backdrop img {
         object-fit: cover;
         opacity: 0.36;
       }
-      .backdrop [hidden],
-      .backdrop.skyline-off :is(svg, img) {
+      .backdrop.skyline-off img {
         display: none;
       }
       #office {
@@ -768,15 +763,7 @@
   </head>
   <body>
     <div class="backdrop" id="backdrop" aria-hidden="true">
-      <svg id="nyc-backdrop" viewBox="0 0 1200 300" preserveAspectRatio="none">
-        <path opacity=".09" fill="currentColor" d="M0 188h54v-23h67v-18h112v29h29v-55h104v18h64v67h53v-58h98v-31h118v19h52v51h64v-30h83v-35h109v32h55v29h68v-48h70v165H0Z" />
-        <g opacity=".18" fill="currentColor">
-          <path d="M0 222h36v-17h146v9h58v-59h17v-9h119v9h17v89h44v-29h126v-25h154v32h47v-52h28v-27h26v-30h14V80h11V41h4v39h11v33h14v30h26v27h28v51h78v-18h109v-21h59v130H0Z" />
-          <path d="M293 147v-21h5v21m33 0v-21h5v21m-43-19V98l22-13 21 13v30ZM475 216v-17h34v17m468-5v-22h20v22M139 206v-27h10v27m915-12v-34h11v34" />
-        </g>
-        <path opacity=".12" fill="currentColor" d="M256 177h120v4H256Zm524 11h159v4H780Zm-331 49h116v4H449Zm131-26h123v4H580ZM277 196h13v24h-13Zm34 0h13v24h-13Zm34 0h13v24h-13Zm457 9h14v24h-14Zm36 0h14v24h-14Zm36 0h14v24h-14Zm36 0h14v24h-14ZM599 231h13v24h-13Zm37 0h13v24h-13Zm37 0h13v24h-13Z" />
-      </svg>
-      <img id="hub-backdrop" alt="" hidden />
+      <img id="hub-backdrop" alt="" />
     </div>
     <div id="office" aria-hidden="true"></div>
     <div id="status" role="status">Opening the office…</div>

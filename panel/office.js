@@ -116,10 +116,10 @@ export async function createOffice(host, { onPick }) {
   const { sun, hemi } = buildLight(scene, layout)
   let activeInterior = null
   let hubRequest = 0
-  const setHub = async ({ id, skyline, timeZone }) => {
+  const setHub = async ({ id, skyline, timeZone, baked }) => {
     const request = ++hubRequest
     let next = null
-    if (skyline) {
+    if (!baked) {
       const [{ buildHubInterior }, image] = await Promise.all([
         import('./hub-interior.js'),
         new THREE.ImageLoader().loadAsync(skyline),
@@ -576,14 +576,14 @@ async function loadKit(renderer, layout) {
     })
     return scene
   }
-  const [room, surround, props, chair, lightmap, surroundLightmap, sky] = await Promise.all([
+  const [room, surround, props, chair, lightmap, surroundLightmap, skyline] = await Promise.all([
     model('./assets/office/room.glb', false),
     model('./assets/office/surround.glb', false),
     model('./assets/office/props.glb'),
     model('./assets/models/task_chair.glb'),
     textures.loadAsync('./assets/office/lightmap.jpg'),
     textures.loadAsync('./assets/office/surround_lightmap.jpg'),
-    textures.loadAsync('./assets/sky/dumbo_washington_street.jpg'),
+    new THREE.ImageLoader().loadAsync('./assets/cities/new-york.svg'),
   ])
   // Each baked group's lightmap rides its second UV set, in glTF's orientation.
   const bakeLit = (group, map) => {
@@ -602,7 +602,7 @@ async function loadKit(renderer, layout) {
   }
   bakeLit(room, lightmap)
   bakeLit(surround, surroundLightmap)
-  sky.colorSpace = THREE.SRGBColorSpace
+  const sky = cityTexture(skyline)
   sky.anisotropy = anisotropy
   return {
     gltf,
@@ -709,10 +709,10 @@ function extendFacade(source, storeyHeight) {
   }
 }
 
-// Glass in the loft windows and the street beyond them. Outside: DUMBO, Washington Street's brick
-// warehouses with the Manhattan Bridge between them, one photo on a plane just outside the street
-// wall, sized so that from the camera it only ever shows through the windows, never above the
-// wall or below the floor.
+// Glass in the loft windows and the city beyond them: New York's skyline art, the same picture
+// the DOM shows above the building, on one plane just outside the street wall. Like the other
+// hubs' windows, the picture spans the street wall's length and the windows' height; the plane
+// is sized so that from the camera it only ever shows through the windows.
 function buildOutside(scene, kit, layout) {
   const { right, front, back } = layout.room
   const { centres, width: winWidth, sill, head } = layout.windows
@@ -728,22 +728,17 @@ function buildOutside(scene, kit, layout) {
   const span = { y0: -0.25, y1: 2.45, z0: back, z1: front - 0.5 } // stops short of the open front end
   const w = span.z1 - span.z0
   const h = span.y1 - span.y0
-  // Centre the bridge tower in the third bay; crop above the street to read as a loft view.
-  const view = kit.sky.clone()
-  const du = 0.86
-  const dv = (h * du * (kit.sky.image.width / kit.sky.image.height)) / w
-  view.repeat.set(du, dv)
-  view.offset.set(0.145, 0.463)
-  view.needsUpdate = true
-  const street = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: view, toneMapped: false }))
+  kit.sky.repeat.set(1, h / tall)
+  kit.sky.offset.set(0, -(sill - span.y0) / tall)
+  const street = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: kit.sky, toneMapped: false }))
   street.rotation.y = -Math.PI / 2
   street.position.set(right + OUT, (span.y0 + span.y1) / 2, (span.z0 + span.z1) / 2)
   scene.add(street)
   return street.material
 }
 
-// The same city art used in the DOM, sliced into the actual street-facing window bays.
-function buildHubWindows(group, room, windows, image, glass) {
+// A city's skyline art over a daytime sky, as a texture for the view out of the windows.
+function cityTexture(image) {
   const canvas = document.createElement('canvas')
   canvas.width = image.width
   canvas.height = image.height
@@ -756,6 +751,12 @@ function buildHubWindows(group, room, windows, image, glass) {
   ctx.drawImage(image, 0, 0)
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
+// The same city art used in the DOM, sliced into the actual street-facing window bays.
+function buildHubWindows(group, room, windows, image, glass) {
+  const texture = cityTexture(image)
   const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
   const { right, front, back } = room
   const { centres, width, sill, head } = windows

@@ -17,7 +17,9 @@ export const HUBS = [
   ['silicon-slopes', 'Silicon Slopes', 'Utah', 'SaaS, business software and startups', 'America/Denver'],
 ].map(([id, shortName, region, knownFor, timeZone]) => ({
   id, shortName, region, knownFor, timeZone,
-  skyline: id === DEFAULT_HUB ? null : `./assets/cities/${id}.svg`,
+  skyline: `./assets/cities/${id}.svg`,
+  // New York's floor is built and lit in Blender (office/room.glb); the others are built live.
+  baked: id === DEFAULT_HUB,
 }))
 
 export const hubById = (id) => HUBS.find((hub) => hub.id === id)

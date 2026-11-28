@@ -183,7 +183,7 @@ let activeHub = hubById(DEFAULT_HUB)
 for (const hub of HUBS) {
   const tile = document.createElement('label')
   tile.className = 'hub'
-  tile.style.setProperty('--sky', `url("${hub.skyline ?? './assets/sky/dumbo_washington_street.jpg'}")`)
+  tile.style.setProperty('--sky', `url("${hub.skyline}")`)
   tile.innerHTML = `<input type="radio" name="hub" /><b></b><small></small>`
   tile.querySelector('input').value = hub.id
   tile.querySelector('b').textContent = hub.shortName
@@ -193,6 +193,8 @@ for (const hub of HUBS) {
 const showHub = (hub) => {
   form.elements.hub.value = hub.id
   hubDetails.textContent = `${hub.shortName} is known for ${hub.knownFor}.`
+  const backdrop = $('hub-backdrop')
+  if (backdrop.getAttribute('src') !== hub.skyline) backdrop.src = hub.skyline
 }
 showHub(activeHub)
 
@@ -205,11 +207,6 @@ const switchHub = async (hub) => {
     activeHub = hub
     settings.hub = hub.id
     $('office-location').textContent = hub.shortName
-    const backdrop = $('hub-backdrop')
-    if (hub.skyline) backdrop.src = hub.skyline
-    else backdrop.removeAttribute('src')
-    backdrop.hidden = !hub.skyline
-    $('nyc-backdrop').toggleAttribute('hidden', !!hub.skyline)
     saveSettings()
   } catch (error) {
     console.error('[hq] hub switch failed', error)
