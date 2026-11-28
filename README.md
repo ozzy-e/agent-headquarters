@@ -132,7 +132,8 @@ Blender -b -P tools/build_office.py -- bake 2048 256
 
 ## Credits and licensing
 
-Third-party assets and their licenses are listed in [asset credits](panel/assets/CREDITS.md),
-including Microsoft Rocketbox and the CC BY-SA 4.0 New York window photograph. The repository
-does not currently specify a license for its own code; obtain permission before reuse or
-redistribution.
+Agent Headquarters is free software under the [MIT License](LICENSE). Everything it ships is
+free to use, change and share, including commercially: the people and motion are Microsoft
+Rocketbox (MIT), three.js and meshoptimizer are MIT, the furniture, plants and textures are CC0
+(Poly Haven, Innerscene), and the twelve city skylines are original illustrations under this
+project's license. See [asset credits](panel/assets/CREDITS.md) for each source.
