@@ -34,6 +34,8 @@ const AVATARS = [
   'Female_Adult_09',
   'Male_Adult_14',
 ]
+const CEO_AVATARS = { man: 'Business_Male_01', woman: 'Business_Female_02' }
+const CEO_MODELS = Object.values(CEO_AVATARS)
 const CLIPS = [
   'sit_work',
   'sit_think',
@@ -50,6 +52,7 @@ const SEATED = {
   waiting: ['sit_wait', 'sit_look'],
   blocked: ['sit_wait', 'sit_look'],
   done: ['sit_yawn', 'sit_look'],
+  executive: ['sit_look', 'sit_think'],
   social: ['sit_look', 'sit_think', 'sit_yawn'],
 }
 const UP = new THREE.Vector3(0, 1, 0)
@@ -72,7 +75,7 @@ const BREAKS = {
 
 export async function loadCast(gltf) {
   const avatars = await Promise.all(
-    AVATARS.map(async (name) => {
+    [...AVATARS, ...CEO_MODELS].map(async (name) => {
       const { scene } = await gltf.loadAsync(`./assets/people/${name}.gltf`)
       scene.traverse((o) => {
         if (!o.isMesh) return
@@ -82,7 +85,7 @@ export async function loadCast(gltf) {
         const m = o.material
         if (m.transparent) Object.assign(m, { transparent: false, alphaTest: 0.45, depthWrite: true })
       })
-      return { name, gender: name.startsWith('Female') ? 'f' : 'm', scene }
+      return { name, gender: name.includes('Female') ? 'f' : 'm', scene }
     }),
   )
   const motion = {}
@@ -113,6 +116,7 @@ export async function loadCast(gltf) {
   }
   return { avatars, motion, metrics }
 }
+
 
 function pelvisOf(root) {
   let pelvis = null
@@ -183,6 +187,8 @@ function removeDrift(clip, rootName) {
 export function createCast(scene, kit, floor) {
   const people = new Map()
   const usedAvatars = new Map() // avatar name -> count
+  let executive = kit.avatars.find((avatar) => avatar.name === CEO_AVATARS.man)
+  const staff = kit.avatars.filter((avatar) => !CEO_MODELS.includes(avatar.name))
   const headPosition = new THREE.Vector3()
   const walkDirection = new THREE.Vector3()
   const spotOwner = new Map() // spot -> key
@@ -210,11 +216,11 @@ export function createCast(scene, kit, floor) {
 
   const pickAvatar = (key) => {
     // Prefer someone not in the office yet; otherwise reuse the least-used look.
-    let best = kit.avatars[0]
+    let best = staff[0]
     let bestCount = Infinity
-    const offset = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % kit.avatars.length
-    for (let i = 0; i < kit.avatars.length; i++) {
-      const avatar = kit.avatars[(offset + i) % kit.avatars.length]
+    const offset = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % staff.length
+    for (let i = 0; i < staff.length; i++) {
+      const avatar = staff[(offset + i) % staff.length]
       const count = usedAvatars.get(avatar.name) ?? 0
       if (count < bestCount) (best = avatar), (bestCount = count)
     }
@@ -223,7 +229,7 @@ export function createCast(scene, kit, floor) {
   }
 
   const spawn = (key) => {
-    const avatar = pickAvatar(key)
+    const avatar = key === 'you' ? executive : pickAvatar(key)
     const body = cloneSkinned(avatar.scene)
     const root = new THREE.Group()
     root.add(body)
@@ -283,7 +289,8 @@ export function createCast(scene, kit, floor) {
   }
 
   const seatOf = (place) =>
-    place.kind === 'desk' ? place.desk.seat : place.kind === 'spot' && place.spot.sit ? place.spot : null
+    place.kind === 'reserved' ? place.seat :
+      place.kind === 'desk' ? place.desk.seat : place.kind === 'spot' && place.spot.sit ? place.spot : null
 
   const settle = (person) => {
     const { place } = person
@@ -306,7 +313,8 @@ export function createCast(scene, kit, floor) {
 
   const fidget = (person, now = false) => {
     const social = person.place?.kind === 'spot'
-    const pool = social ? SEATED.social : SEATED[person.state] ?? SEATED.working
+    const pool = person.place?.kind === 'reserved' ? SEATED.executive :
+      social ? SEATED.social : SEATED[person.state] ?? SEATED.working
     const id = !social && (now || !pool.includes(person.clipId)) ? pool[0] : pool[Math.floor(Math.random() * pool.length)]
     if (id !== person.clipId || now) play(person, id)
     person.nextFidget = performance.now() + 12000 + Math.random() * 16000
@@ -475,7 +483,7 @@ export function createCast(scene, kit, floor) {
     })
     person.hit.geometry.dispose()
     person.hit.material.dispose()
-    usedAvatars.set(person.avatar.name, Math.max(0, (usedAvatars.get(person.avatar.name) ?? 1) - 1))
+    if (person.key !== 'you') usedAvatars.set(person.avatar.name, Math.max(0, (usedAvatars.get(person.avatar.name) ?? 1) - 1))
     people.delete(person.key)
   }
 
@@ -500,6 +508,7 @@ export function createCast(scene, kit, floor) {
   // without a desk (more agents than desks) hot-desk at a hangout whatever their state, and are
   // left out (null) only when every hangout is taken.
   const desiredPlace = (person, agent) => {
+    if (agent.reservedSeat) return { kind: 'reserved', seat: agent.reservedSeat }
     if ((agent.state === 'done' && breaks) || !agent.desk) {
       if (person?.place?.kind === 'spot') return person.place
       const spot = pickSpot(agent.key)
@@ -520,6 +529,18 @@ export function createCast(scene, kit, floor) {
 
   return {
     changeFloor,
+    setExecutiveAvatar(choice) {
+      const name = CEO_AVATARS[choice]
+      if (!name || name === executive.name) return
+      executive = kit.avatars.find((avatar) => avatar.name === name)
+      const current = people.get('you')
+      if (!current) return
+      remove(current)
+      const next = spawn('you')
+      next.state = current.state
+      next.place = current.place
+      settle(next)
+    },
     // 'desk' | 'relax' | 'mingle'; the next sync moves people to match.
     setBreaks(style) {
       breaks = BREAKS[style] === undefined ? BREAKS.relax : BREAKS[style]
@@ -537,7 +558,7 @@ export function createCast(scene, kit, floor) {
           person = spawn(agent.key)
           person.state = agent.state
           if (place.kind === 'spot') spotOwner.set(place.spot, agent.key)
-          if (firstSync) {
+          if (firstSync || place.kind === 'reserved') {
             person.place = place
             settle(person)
           } else {

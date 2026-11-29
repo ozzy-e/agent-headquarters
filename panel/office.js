@@ -148,11 +148,15 @@ export async function createOffice(host, { onPick }) {
 
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, VIEW_DISTANCE * 3)
 
-  const kit = await loadKit(renderer, layout)
+  const [kit, { buildHubInterior, buildLoftExecutiveOffice, EXECUTIVE_DESK }] = await Promise.all([
+    loadKit(renderer, layout),
+    import('./hub-interior.js'),
+  ])
   const newYork = new THREE.Group()
   newYork.add(kit.room, kit.surround, kit.props)
+  const loftExecutive = buildLoftExecutiveOffice()
+  newYork.add(loftExecutive.group)
   const streetView = buildOutside(newYork, kit, layout)
-  buildMeetingGlass(newYork, layout)
   const storeyHeight = -layout.room.facadeBottom
   const newYorkFacade = extendFacade(kit.surround, storeyHeight)
   let extraStoreys = 0
@@ -164,13 +168,10 @@ export async function createOffice(host, { onPick }) {
     const request = ++hubRequest
     let next = null
     if (!baked) {
-      const [{ buildHubInterior }, image] = await Promise.all([
-        import('./hub-interior.js'),
-        new THREE.ImageLoader().loadAsync(skyline),
-      ])
+      const image = await new THREE.ImageLoader().loadAsync(skyline)
       if (request !== hubRequest) return
       const interior = buildHubInterior(id, layout, kit.chair)
-      const windows = buildHubWindows(interior.group, layout.room, interior.windows, image, kit.glass)
+      const windows = buildHubWindows(interior.group, layout.room, interior.windows, image)
       const facade = extendFacade(interior.facade, storeyHeight)
       next = {
         group: interior.group,
@@ -208,9 +209,21 @@ export async function createOffice(host, { onPick }) {
     placeTags()
   }
   const desks = newYorkDesks.map((pose, index) => buildDesk(scene, kit, layout.desk, pose, index))
+  const ceoDesk = buildDesk(scene, kit, {
+    seatX: -0.85,
+    screens: [{ x: 0.225, y: 0.887, z: 0.37, w: 0.33, h: 0.20 }],
+    lamp: { x: 0.23, y: 1.095, z: -0.58 },
+    chairColor: 0xb48657,
+  }, EXECUTIVE_DESK, desks.length)
+  ceoDesk.agent = 'you'
+  ceoDesk.show('done')
+  ceoDesk.chair('seated')
+  const pickableDesks = [...desks, ceoDesk]
   const castKit = await loadCast(kit.gltf)
   const cast = createCast(scene, castKit, newYorkFloor)
   let castRoster = new Map()
+  const CEO = { key: 'you', state: 'working', reservedSeat: ceoDesk.seat }
+  const CEO_TAG = { key: CEO.key, state: CEO.state, kind: 'you', label: 'CEO', title: 'Executive Office' }
   // Baked surfaces already hold their light; live lights would light them twice.
   const unlit = renderer.lighting.createNode([])
   const bakedMaterials = new Set()
@@ -298,6 +311,9 @@ export async function createOffice(host, { onPick }) {
     }
   })
   const viewOf = ({ agent }) => {
+    if (agent.key === 'you') {
+      return { ...agent, main: 'You', sub: 'The CEO', ceo: true }
+    }
     const [main, sub] = tagText(agent, tagLabel)
     return { state: agent.state, kind: agent.kind, label: agent.label, main, sub, title: agent.title }
   }
@@ -397,9 +413,10 @@ export async function createOffice(host, { onPick }) {
     desks.forEach((desk) => desk.show(desk.agent ? agentsByKey.get(desk.agent).state : 'empty'))
     // People are placed on the first sync and walk for every change after it.
     castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null }]))
+    castRoster.set(CEO.key, CEO)
     cast.sync(castRoster.values(), !synced)
     synced = true
-    syncTags(agents)
+    syncTags([...agents, CEO_TAG])
   }
 
   // Fit the occupied floor at every width; only the outer edges of the brick facade can bleed.
@@ -485,8 +502,8 @@ export async function createOffice(host, { onPick }) {
     raycaster.setFromCamera(pointer, camera)
     const person = cast.pick(raycaster)
     if (person) return onPick(person)
-    const hit = raycaster.intersectObjects(desks.map((d) => d.hit))[0]
-    onPick(hit ? desks.find((d) => d.hit === hit.object).agent : null)
+    const hit = raycaster.intersectObjects(pickableDesks.map((d) => d.hit))[0]
+    onPick(hit ? pickableDesks.find((d) => d.hit === hit.object).agent : null)
   })
 
   // People always breathe and fidget, so the office renders continuously, but only as fast as
@@ -558,6 +575,7 @@ export async function createOffice(host, { onPick }) {
       for (const [k, entry] of tags) entry.tag.el.classList.toggle('selected', k === key)
     },
     setOptions(o) {
+      if ('ceoAvatar' in o) cast.setExecutiveAvatar(o.ceoAvatar)
       if ('tags' in o) {
         tagMode = o.tags
         tagLayer.hidden = tagMode === 'off'
@@ -589,6 +607,7 @@ export async function createOffice(host, { onPick }) {
     },
     dispose() {
       clearInterval(clock)
+      loftExecutive.dispose()
       tree?.dispose()
       onScreen.disconnect()
       run(false)
@@ -684,7 +703,6 @@ async function loadKit(renderer, layout) {
       geometry: new THREE.BoxGeometry(0.033, 0.016, 1.24),
       material: new THREE.MeshStandardMaterial({ color: 0x2e8aff, emissive: 0x2070ef, emissiveIntensity: 1.6 }),
     },
-    glass: new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, transparent: true, opacity: 0.1, depthWrite: false }),
   }
 }
 
@@ -776,20 +794,14 @@ function extendFacade(source, storeyHeight) {
   }
 }
 
-// Glass in the loft windows and the city beyond them: New York's skyline art, the same picture
+// New York's skyline art, the same picture
 // the DOM shows above the building, on one plane just outside the street wall. Like the other
 // hubs' windows, the picture spans the street wall's length and the windows' height; the plane
 // is sized so that from the camera it only ever shows through the windows.
 function buildOutside(scene, kit, layout) {
   const { right, front, back } = layout.room
-  const { centres, width: winWidth, sill, head } = layout.windows
+  const { sill, head } = layout.windows
   const tall = head - sill
-  for (const z of centres) {
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(winWidth, tall), kit.glass)
-    glass.rotation.y = -Math.PI / 2
-    glass.position.set(right + 0.1, sill + tall / 2, z)
-    scene.add(glass)
-  }
 
   const OUT = 0.5 // metres beyond the inner face of the street wall
   const span = { y0: -0.25, y1: 2.45, z0: back, z1: front - 0.5 } // stops short of the open front end
@@ -822,15 +834,13 @@ function cityTexture(image) {
 }
 
 // The same city art used in the DOM, sliced into the actual street-facing window bays.
-function buildHubWindows(group, room, windows, image, glass) {
+function buildHubWindows(group, room, windows, image) {
   const texture = cityTexture(image)
   const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false })
   const { right, front, back } = room
   const { centres, width, sill, head } = windows
   const geometries = []
   const height = head - sill
-  const glassGeometry = new THREE.PlaneGeometry(width, height)
-  const paneMaterial = glass.clone() // disposed with the panes, so the renderer forgets them too
   const span = front - back
   for (const z of centres) {
     const geometry = new THREE.PlaneGeometry(width, height)
@@ -840,48 +850,20 @@ function buildHubWindows(group, room, windows, image, glass) {
     const view = new THREE.Mesh(geometry, material)
     view.rotation.y = -Math.PI / 2
     view.position.set(right + 0.105, (head + sill) / 2, z)
-    const pane = new THREE.Mesh(glassGeometry, paneMaterial)
-    pane.rotation.y = view.rotation.y
-    pane.position.copy(view.position)
-    pane.position.x -= 0.01
-    group.add(view, pane)
+    group.add(view)
   }
   return {
     view: material,
     dispose() {
       for (const geometry of geometries) geometry.dispose()
-      glassGeometry.dispose()
-      paneMaterial.dispose()
       material.dispose()
       texture.dispose()
     },
   }
 }
 
-function buildMeetingGlass(scene, layout) {
-  const { x0, x1, z1, height, door } = layout.fishbowl
-  const { back } = layout.room
-  const paneHeight = height - 0.09
-  const material = new THREE.MeshPhysicalMaterial({
-    color: 0xc4e4eb,
-    roughness: 0.22,
-    transparent: true,
-    opacity: 0.13,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  })
-  const pane = (span, x, z, yaw) => {
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(span, paneHeight), material)
-    mesh.position.set(x, height / 2, z)
-    mesh.rotation.y = yaw
-    scene.add(mesh)
-  }
-  for (const x of [x0, x1]) pane(z1 - back, x, (back + z1) / 2, Math.PI / 2)
-  for (const [a, b] of [[x0, door[0]], [door[1], x1]]) pane(b - a, (a + b) / 2, z1, 0)
-}
-
 // Live light for what moves: people, their chairs, the plants. It matches the bake: daylight from
-// the glass corner and soft fill from the room. Returns the sun, whose shadow map the render
+// the window corner and soft fill from the room. Returns the sun, whose shadow map the render
 // loop refreshes only as often as people move, and the room's fill light.
 function buildLight(scene, layout) {
   const hemi = new THREE.HemisphereLight(0xf4f1ea, 0x9a8f80, 1.1)
@@ -948,6 +930,14 @@ function buildDesk(scene, kit, desk, at, index) {
   const pool = card(0xffa54a, 0.6, lamp.x, lamp.z)
 
   const chair = kit.chair.clone(true)
+  if (desk.chairColor !== undefined) {
+    chair.traverse((part) => {
+      if (!part.isMesh || Array.isArray(part.material)) return
+      if (!/^(Back,|Seat upholstery,)/.test(part.material.name)) return
+      part.material = part.material.clone()
+      part.material.color.setHex(desk.chairColor)
+    })
+  }
   group.add(chair)
   const localPelvis = new THREE.Vector3(desk.seatX, 0, 0.05)
 

@@ -11,11 +11,9 @@ const stations = (x, zs, yaw) => zs.map((z) => ({ x, z, yaw }))
 const consoles = (xs, z, yaw) => xs.map((x) => ({ x, z, yaw }))
 const poses = (points) => points.map(([x, z, yaw]) => ({ x, z, yaw }))
 
-// The open front corner by the street windows: a lounge against the glass and a café table
-// between it and the entrance. Hubs add a coffee bar, a chat table and a game where they have room.
+// The street-window lounge stays clear of the executive office beside the entrance.
 const frontCommons = (z = 4.15) => [
   { type: 'lounge', x: 7.75, z, yaw: INWARD },
-  { type: 'cafe', x: 4.0, z: 4.1 },
 ]
 
 // Straight planar members, used where a piece must align to two authored endpoints.
@@ -23,14 +21,6 @@ function chord({ box }, slot, x0, z0, x1, z1, y, h, d, color) {
   const dx = x1 - x0
   const dz = z1 - z0
   box(slot, (x0 + x1) / 2, y, (z0 + z1) / 2, Math.hypot(dx, dz), h, d, -Math.atan2(dz, dx), color)
-}
-
-function glazing({ box, glass }, x, z, w, h, yaw, sill = 0.14, frame = 'steel') {
-  const c = Math.cos(yaw)
-  const s = Math.sin(yaw)
-  for (const dx of [-w / 2, 0, w / 2]) box(frame, x + dx * c, sill, z - dx * s, 0.048, h, 0.062, yaw)
-  for (const y of [sill, sill + h - 0.05]) box(frame, x, y, z, w, 0.05, 0.062, yaw)
-  glass(x, sill + h / 2, z, w - 0.05, h - 0.10, yaw)
 }
 
 function bayArea(k) {
@@ -46,13 +36,11 @@ function bayArea(k) {
     box('accent', x, 0.785, (a + b) / 2, 0.128, 0.19, b - a + 1.34)
   }
 
-  // Open loading face and glass return around the existing printer bay.
+  // Open frame around the printer bay carries its task lighting.
   const [west, east, rear, front] = [4.66, 7.52, -3.13, -0.11]
   for (const x of [west, east]) for (const z of [rear, front]) box('dark', x, 0, z, 0.11, 2.63, 0.11)
   for (const x of [west, east]) box('steel', x, 2.54, (rear + front) / 2, 0.12, 0.15, front - rear)
   for (const z of [rear, front]) box('steel', (west + east) / 2, 2.54, z, east - west, 0.15, 0.12)
-  glazing(k, east, -1.62, 2.91, 2.36, FRONT, 0.15)
-  glazing(k, 6.08, rear, 2.70, 2.36, 0, 0.15)
   for (const z of [-2.47, -1.62, -0.77]) box('LED', 6.09, 2.50, z, 2.76, 0.046, 0.065, 0, 0xe2f1e4, false)
 
   // Wall-mounted sheet stock and job rails leave the western cross-aisle open.
@@ -169,19 +157,8 @@ function boston(k) {
     ...stations(-8.27, [-6.42, -4.76, -3.10, -1.44, 0.22, 1.88], RIGHT),
     ...consoles(xs, -2.90, FRONT), ...consoles(xs, 1.20, BACK),
   ]
-  // An offset clean corridor, with near and far gaps rather than opaque room fronts.
+  // An open corridor marked by the floor finish and overhead lights.
   mat(-4.89, -3.06, 1.92, 8.84, 0x9aacb0)
-  for (const [x, panels] of [
-    [-5.97, [[-6.24, 2.45], [-2.33, 2.84], [1.77, 2.56]]],
-    [-3.78, [[-5.75, 2.39], [-2.64, 1.42], [1.62, 1.72]]],
-  ]) {
-    for (const [z, w] of panels) {
-      box('white', x, 0, z, 0.106, 0.18, w + 0.05)
-      glazing(k, x, z, w, 2.30, FRONT, 0.18)
-      box('white', x, 2.48, z, 0.15, 0.17, w + 0.04)
-      box('mark', x, 1.07, z, 0.072, 0.054, w - 0.07)
-    }
-  }
   for (const z of [-4.62, -0.48, 2.98]) {
     box('white', -4.88, 2.62, z, 2.34, 0.15, 0.16)
     box('LED', -4.88, 2.591, z, 2.08, 0.03, 0.11, 0, 0xddf2ed, false)
@@ -293,7 +270,6 @@ function losAngeles(k) {
     desks,
     commons: [
       { type: 'lounge', x: 7.75, z: 4.3, yaw: INWARD },
-      { type: 'cafe', x: 4.0, z: 4.1 },
       { type: 'coffeeBar', x: 9.35, z: 0.4, yaw: INWARD },
       { type: 'highTable', x: 8.3, z: -1.6 },
       { type: 'pingPong', x: 2.0, z: -0.6, yaw: ALONG },
@@ -320,8 +296,7 @@ function researchTriangle(k) {
   }
   for (const x of [-5.29, -3.95]) box('steel', x, 2.43, -0.94, 0.058, 0.063, 11.18)
   box('accent', -4.62, 2.92, -0.94, 0.061, 0.065, 11.18)
-  for (const [i, z] of [-5.15, -2.38, 0.45, 3.25].entries()) {
-    glazing(k, i % 2 ? -5.29 : -3.95, z, 2.60, 1.63, FRONT, 0.78)
+  for (const z of [-5.15, -2.38, 0.45, 3.25]) {
     box('casework', -4.62, 0.099, z, 0.76, 0.64, 2.12)
     box('timber', -4.62, 0.73, z, 0.86, 0.08, 2.22)
     box('matte', -4.62, 0.808, z, 0.71, 0.028, 2.03, 0, 0x74634a)
@@ -343,7 +318,6 @@ function researchTriangle(k) {
     desks,
     commons: [
       { type: 'lounge', x: 7.75, z: 4.2, yaw: INWARD },
-      { type: 'cafe', x: 4.0, z: 4.1 },
       { type: 'coffeeBar', x: 6.0, z: 1.5, yaw: RIGHT },
       { type: 'highTable', x: 3.4, z: -1.0 },
       { type: 'pingPong', x: 5.4, z: -2.6 },
@@ -448,7 +422,7 @@ function dallasFortWorth(k) {
 }
 
 function atlanta(k) {
-  const { box, cyl, hub, mat, plant } = k
+  const { cyl, hub, mat, plant } = k
   // Diagonal product-design benches, a rear pin-up bar, and two entry-side review desks.
   const desks = poses([
     [-8.58, -6.14, FRONT - 0.26], [-6.87, -5.69, FRONT - 0.26],
@@ -458,42 +432,12 @@ function atlanta(k) {
     [-8.15, 4.20, FRONT + 0.12], [-6.35, 4.37, FRONT + 0.12],
   ])
   mat(-6.23, -0.12, 5.80, 4.20, 0xa38486, -0.26)
-  // A bowed reception front set off by pinstriped brass and a floating fascia.
-  mat(4.89, 3.68, 4.81, 4.18, 0xbb9393)
-  const arc = []
-  for (let i = 0; i <= 12; i++) {
-    const angle = (16 + 148 * i / 12) * Math.PI / 180
-    arc.push([4.78 + 1.65 * Math.cos(angle), 3.12 + 1.65 * Math.sin(angle)])
-  }
-  for (let i = 1; i < arc.length; i++) {
-    const a = arc[i - 1], b = arc[i]
-    chord(k, 'casework', ...a, ...b, 0.016, 0.91, 0.42)
-    chord(k, 'timber', ...a, ...b, 0.926, 0.085, 0.55)
-  }
-  for (const [x, z] of arc) {
-    cyl('casework', x, 0.016, z, 0.42, 0.908)
-    cyl('timber', x, 0.926, z, 0.55, 0.084)
-  }
-  for (let i = 0; i < 27; i++) {
-    const angle = (19 + i * 5.45) * Math.PI / 180
-    const x = 4.78 + 1.865 * Math.cos(angle)
-    const z = 3.12 + 1.865 * Math.sin(angle)
-    box('mark', x, 0.08, z, 0.022, 0.79, 0.041, -angle + FRONT)
-  }
   for (const [z, x, diameter, h] of [[1.77, 3.25, 0.78, 0.62], [1.78, 6.09, 1.04, 0.83], [2.48, 7.33, 0.88, 0.55]]) {
     cyl('casework', x, 0, z, diameter, h)
     cyl('timber', x, h, z, diameter + 0.045, 0.05)
     cyl('mark', x, 0.07, z, diameter + 0.012, 0.026)
   }
   plant(6.09, 0.88, 1.78, 0.67, hub.mark)
-  // Sales-gallery ribbon held by an open colonnade, no new enclosing near wall.
-  for (const z of [1.31, 2.97, 4.63, 5.68]) box('accent', 7.29, 0, z, 0.112, 2.79, 0.112)
-  box('accent', 7.29, 2.54, 3.50, 0.16, 0.31, 4.53)
-  chord(k, 'accent', 7.29, 5.68, 6.36, 5.49, 2.54, 0.31, 0.15)
-  chord(k, 'accent', 6.36, 5.49, 5.08, 5.45, 2.54, 0.31, 0.15)
-  chord(k, 'accent', 5.08, 5.45, 3.86, 5.54, 2.54, 0.31, 0.15)
-  box('accent', 3.86, 0, 5.54, 0.112, 2.63, 0.112)
-  box('LED', 7.23, 2.51, 3.50, 0.051, 0.035, 4.31, 0, 0xf7c89a, false)
   return {
     desks,
     commons: [

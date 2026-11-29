@@ -270,6 +270,19 @@
       .tag[data-state='done'] .tag-status {
         display: none;
       }
+      /* The CEO: one gold pill, above every agent state. */
+      .tag.ceo[data-state='working'] {
+        --avatar: hsl(42 72% 44%);
+        --tag-bg: #f0c66d;
+        --tag-ink: #2e2003;
+        --tag-muted: rgba(46, 32, 3, 0.62);
+        --tag-chip: rgba(46, 32, 3, 0.12);
+        border: 1px solid #93641d;
+        padding-right: 8px;
+      }
+      .tag.ceo[data-state='working'] .tag-status {
+        display: none;
+      }
       /* The stem from the pill down to the person's head. */
       .tag-stem {
         display: none;
@@ -784,6 +797,13 @@
             <legend class="sr-only">Tech hub</legend>
           </fieldset>
           <p class="hint" id="hub-details" aria-live="polite"></p>
+        </section>
+        <section class="group">
+          <h3 id="ceo-avatar-label">CEO avatar</h3>
+          <div class="seg seg-wide" role="radiogroup" aria-labelledby="ceo-avatar-label">
+            <label><input type="radio" name="ceoAvatar" value="man" /><span>Man</span></label>
+            <label><input type="radio" name="ceoAvatar" value="woman" /><span>Woman</span></label>
+          </div>
         </section>
         <section class="group">
           <h3>Name tags</h3>

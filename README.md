@@ -62,10 +62,14 @@ server's agents for you (see [Access and privacy](#access-and-privacy)).
 ## Using the office
 
 - Choose from twelve US tech hub offices in **Settings**. Desks stay assigned when you switch.
+  Executive offices, meeting tables, and lounges use furnishings and layouts suited to each hub.
 - Working agents sit at their desks; agents needing attention are marked in amber or red, and
   their name tag hops when they start waiting. Press **need you** in the bar to jump to each of
   them in turn, longest waiting first. Finished agents can stay at their desks, relax, or mingle,
   depending on your settings.
+- The CEO wears a business suit and works at a dedicated desk in the former rear workshop bay.
+  Select the CEO or the executive desk for details.
+  In **Settings → CEO avatar**, choose **Man** or **Woman**. The choice is shared across hubs.
 - Select a person, desk, or roster entry to see details; in the roster, arrow keys, Home and End
   move between agents. Press Escape or use × to close them.
 - The **Agents** tab shows the live roster. With more than twelve agents, those without a desk
