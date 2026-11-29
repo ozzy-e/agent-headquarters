@@ -14,6 +14,7 @@ const TIERS = [
   [0.24, 0.48, 1.4],
 ]
 const TOP = 1.86
+const SCALE = 1.25 // the whole tree, presents included
 const BAUBLE_COLORS = [0xc8202a, 0xe0b040, 0xf2f2f2, 0x2a5fc8]
 const LIGHT_COLOR = 0xffd27a
 const PRESENTS = [
@@ -27,6 +28,7 @@ const PRESENTS = [
 export function createTree() {
   const group = new THREE.Group()
   group.name = 'Christmas tree'
+  group.scale.setScalar(SCALE)
   const geometries = []
   const materials = []
   const own = (geometry, material) => (geometries.push(geometry), materials.push(material), new THREE.Mesh(geometry, material))
