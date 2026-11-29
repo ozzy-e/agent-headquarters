@@ -76,6 +76,9 @@ function createKit(group, hub) {
   const shapes = new Map()
   const materials = new Map()
   const textures = []
+  const liveBoards = []
+  const emptyBoardView = { needs: [], working: 0, done: 0, projects: [] }
+  let boardSnapshot = JSON.stringify(emptyBoardView)
   const obstacles = []
   const surfaces = new Set()
   const owned = new Map() // shared material -> this kit's copy
@@ -184,16 +187,37 @@ function createKit(group, hub) {
     group.add(mesh)
     surfaces.add(mat)
   }
-  function board(x, y, z, w, h, { yaw = 0, kind = 'cards', title = hub.title, subtitle = hub.subtitle, screen = false } = {}) {
+  function board(x, y, z, w, h, { yaw = 0, kind = 'cards', title = hub.title, subtitle = hub.subtitle, screen = false, live = null } = {}) {
     if (inExecutiveBay(x, z)) return
     const map = graphic(hub, kind, title, subtitle, screen)
     map.anisotropy = 8 // wall graphics are seen at a grazing angle; the renderer clamps to the device
     textures.push(map)
+    if (live) {
+      const item = { map, live, title, subtitle, screen }
+      liveBoards.push(item)
+      paintLiveBoard(hub, item, emptyBoardView)
+    }
     box(screen ? 'dark' : 'timber', x, y - (h + 0.07) / 2, z, w + 0.07, h + 0.07, 0.038, yaw)
     surface(new THREE.MeshStandardMaterial({ map, roughness: screen ? 0.4 : 0.78, emissive: screen ? 0x303b40 : 0, emissiveMap: screen ? map : null }), x + Math.sin(yaw) * 0.023, y, z + Math.cos(yaw) * 0.023, w, h, yaw)
   }
+  function setBoardView(view) {
+    // Copy into a stable shape so equivalent data never causes another canvas upload.
+    const next = {
+      needs: view.needs.map(({ label, workspace }) => ({ label, workspace })),
+      working: view.working,
+      done: view.done,
+      projects: view.projects.map(({ name, count }) => ({ name, count })),
+    }
+    const snapshot = JSON.stringify(next)
+    if (snapshot === boardSnapshot) return
+    boardSnapshot = snapshot
+    for (const item of liveBoards) {
+      paintLiveBoard(hub, item, next)
+      item.map.needsUpdate = true
+    }
+  }
   return {
-    hub, box, cyl, part, rod, board, own, obstacles,
+    hub, box, cyl, part, rod, board, own, obstacles, setBoardView,
     furnishAroundExecutiveBay(build) {
       reservingExecutiveBay = true
       try { return build() } finally { reservingExecutiveBay = false }
@@ -305,6 +329,97 @@ function graphic(hub, kind, title, subtitle, screen) {
   const map = new THREE.CanvasTexture(canvas)
   map.colorSpace = THREE.SRGBColorSpace
   return map
+}
+
+// Live boards retain the room's name and colors; only the information below the masthead changes.
+function paintLiveBoard(hub, { map, live, title, subtitle, screen }, view) {
+  const g = map.image.getContext('2d')
+  const hex = (color) => `#${color.toString(16).padStart(6, '0')}`
+  const fill = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(x, y, w, h) }
+  const ink = screen ? '#dceeea' : '#233338'
+  const muted = screen ? '#a7bfbd' : '#53635f'
+  const panel = screen ? '#22323d' : '#d3dbd3'
+  const accent = hex(hub.accent)
+  const mark = hex(hub.mark)
+  fill(screen ? '#151f2c' : '#e6e6db', 0, 0, 768, 360)
+  fill(accent, 0, 0, 768, 16)
+  fill(mark, 28, 39, 11, 76)
+  g.fillStyle = ink
+  g.font = 'bold 58px sans-serif'
+  g.fillText(title, 58, 84, 674)
+  g.font = 'bold 19px monospace'
+  g.fillText(subtitle, 60, 116, 670)
+  fill(accent, 29, 145, 710, 2)
+
+  if (live === 'queue') {
+    g.font = 'bold 19px monospace'
+    g.fillText('NEEDS YOU', 29, 176)
+    g.textAlign = 'right'
+    g.fillStyle = muted
+    g.fillText(`${view.needs.length} WAITING`, 739, 176)
+    g.textAlign = 'left'
+    if (!view.needs.length) {
+      fill(mark, 29, 201, 8, 83)
+      g.fillStyle = ink
+      g.font = 'bold 34px sans-serif'
+      g.fillText('ALL CLEAR', 55, 240)
+      g.fillStyle = muted
+      g.font = 'bold 17px monospace'
+      g.fillText('NO ONE IS WAITING ON YOU', 55, 273)
+    }
+    for (const [i, need] of view.needs.slice(0, 3).entries()) {
+      const y = 191 + i * 47
+      fill(panel, 29, y, 710, 39)
+      fill(i === 0 ? mark : accent, 29, y, 7, 39)
+      g.fillStyle = ink
+      g.font = 'bold 22px sans-serif'
+      g.fillText(need.label, 50, y + 26, 440)
+      g.textAlign = 'right'
+      g.fillStyle = muted
+      g.font = 'bold 15px monospace'
+      g.fillText(need.workspace, 724, y + 25, 235)
+      g.textAlign = 'left'
+    }
+    if (view.needs.length > 3) {
+      g.fillStyle = muted
+      g.font = 'bold 14px monospace'
+      g.fillText(`+${view.needs.length - 3} MORE IN THE QUEUE`, 29, 348)
+    }
+    return
+  }
+
+  for (const [i, [label, value, color]] of [['WORKING', view.working, accent], ['DONE', view.done, mark]].entries()) {
+    const x = 29 + i * 365
+    fill(panel, x, 162, 345, 78)
+    fill(color, x, 162, 7, 78)
+    g.fillStyle = muted
+    g.font = 'bold 16px monospace'
+    g.fillText(label, x + 20, 187)
+    g.fillStyle = ink
+    g.font = 'bold 40px sans-serif'
+    g.fillText(String(value), x + 20, 228)
+  }
+  g.fillStyle = ink
+  g.font = 'bold 16px monospace'
+  g.fillText(`PROJECTS · ${view.projects.length}`, 29, 267)
+  if (!view.projects.length) {
+    g.fillStyle = muted
+    g.font = 'bold 19px monospace'
+    g.fillText('NO PROJECT ACTIVITY', 29, 310)
+    return
+  }
+  for (const [i, project] of view.projects.slice(0, 4).entries()) {
+    const x = 29 + (i % 2) * 365
+    const y = 295 + Math.floor(i / 2) * 34
+    fill(i % 2 ? mark : accent, x, y - 15, 6, 22)
+    g.fillStyle = ink
+    g.font = 'bold 17px sans-serif'
+    g.fillText(project.name, x + 17, y, 270)
+    g.textAlign = 'right'
+    g.font = 'bold 18px monospace'
+    g.fillText(String(project.count), x + 340, y)
+    g.textAlign = 'left'
+  }
 }
 
 function shell(k, { room, windows }) {
@@ -598,7 +713,7 @@ function meeting(k, layout, chair, [shape, w, d, perSide, title]) {
     }
   }
   const screen = shape === 'wing' || shape === 'oval' || shape === 'console'
-  board(x, 1.86, -7.95, 2.34, 1.04, { title, subtitle: k.hub.subtitle, screen, kind: screen ? 'network' : 'cards' })
+  board(x, 1.86, -7.95, 2.34, 1.04, { title, subtitle: k.hub.subtitle, screen, kind: screen ? 'network' : 'cards', live: 'queue' })
   book(k, x - w * 0.17, DESKTOP, z + d * 0.24, 0.24, 0.17, -0.12)
   mug(k, x + w * 0.19, DESKTOP, z + d * 0.22, k.hub.mark)
   return chairs
@@ -1038,7 +1153,7 @@ function executiveOffice(k, [backdrop, desk, title]) {
     }
   }
   board(center, 1.74, back + 0.129, 1.44, 0.46, {
-    title, subtitle: 'EXECUTIVE OFFICE', screen: true,
+    title, subtitle: 'EXECUTIVE OFFICE', screen: true, live: 'status',
   })
   box('LED', center, 2.21, back + 0.13, 1.61, 0.025, 0.033, 0xffca89)
 
@@ -1108,6 +1223,7 @@ export function buildHubInterior(hubId, layout, chair) {
   const nav = createHubNavigation(layout.room, kit.obstacles)
   return {
     group, facade, desks: program.desks, spots, route: nav.route, windows,
+    setBoardView: kit.setBoardView,
     dispose() {
       facadeKit.dispose()
       kit.dispose()

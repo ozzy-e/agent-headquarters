@@ -1,17 +1,18 @@
 // The people in the office: one Rocketbox avatar per agent, driven by real motion capture.
 //
 // loadCast(gltf) loads the avatars and clips once. createCast(scene, kit, floor) then gives:
-//   sync(agents, firstSync)  agents: [{ key, state, desk }]. Each person sits at their desk while
-//                            the agent works or needs you, and hangs out in the office's social
-//                            places when it is done: sitting in a lounge, at a café table, or
-//                            standing at the coffee bar or a game, now and then moving on to
-//                            another. Agents without a desk (desk: null) hot-desk in those
-//                            places whatever their state, while one is free. They walk out when
-//                            the agent goes away. On the first sync everyone is simply placed,
-//                            so opening the panel is not a parade.
+//   sync(agents, firstSync)  agents: [{ key, state, desk, workspace }]. Each person sits at their
+//                            desk while the agent works or needs you, and hangs out in the office's
+//                            social places when it is done: sitting in a lounge, at a café table,
+//                            or standing at the coffee bar or a game, now and then moving on to
+//                            another. Agents without a desk (desk: null) hot-desk in those places
+//                            whatever their state, while one is free. They linger briefly, then
+//                            walk out when the agent goes away. On the first sync everyone is
+//                            simply placed, so opening the panel is not a parade.
 //   update(dt)               advance animation and walking
 //   head(key)                world position of that person's head, or null
 //   changeFloor(floor, roster) relocates the existing cast when an office plan changes
+//   setWing(workspace)       show only one workspace, or everyone when null
 //   setBreaks(style)         'desk' keeps finished agents at their desks; 'relax' or 'mingle'
 //                            sends them to the social places, mingle moving around more
 //   pick(raycaster)          key of the person under the ray, or null
@@ -49,18 +50,21 @@ const CLIPS = [
 ]
 const SEATED = {
   working: ['sit_work', 'sit_think'],
-  waiting: ['sit_wait', 'sit_look'],
-  blocked: ['sit_wait', 'sit_look'],
-  done: ['sit_yawn', 'sit_look'],
+  waiting: ['sit_wait', 'sit_look', 'sit_think'],
+  blocked: ['sit_think', 'sit_wait', 'sit_look'],
+  done: ['sit_yawn', 'sit_look', 'sit_think'],
   executive: ['sit_look', 'sit_think'],
   social: ['sit_look', 'sit_think', 'sit_yawn'],
 }
+const GLOW = { working: 0x7aa2f7, waiting: 0xffad4d, blocked: 0xe86148, done: 0xaeb9c6 }
+const CLOTHING = /shirt|jacket|top|dress|suit|pants|trouser|clothing/i
 const UP = new THREE.Vector3(0, 1, 0)
 const TURN_RATE = 7 // rad/s
 // The captured walk is an easy stroll; play it this much faster and move to match, so people
 // cross the floor briskly without their feet sliding.
 const WALK_PACE = 2
 const MOVING = new Set(['walking', 'aligning', 'sitting', 'rising', 'settling'])
+const REDUCED_MOTION = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 // Lounge seats have backs and tables in front, so people do not use the desk's walk-in sit-down
 // clip there: they stand in front of the seat and settle back onto it, and the reverse to leave.
 const SETTLE_TIME = 0.8 // s
@@ -191,7 +195,12 @@ export function createCast(scene, kit, floor) {
   const staff = kit.avatars.filter((avatar) => !CEO_MODELS.includes(avatar.name))
   const headPosition = new THREE.Vector3()
   const walkDirection = new THREE.Vector3()
+  const avoidance = new THREE.Vector3()
   const spotOwner = new Map() // spot -> key
+  let wing = null
+  const applyWing = (person) => {
+    person.root.visible = !wing || person.key === 'you' || person.workspace === wing
+  }
   const changeFloor = (next, agents) => {
     floor = next
     spotOwner.clear()
@@ -208,8 +217,9 @@ export function createCast(scene, kit, floor) {
       person.settle = null
       person.leaving = false
       person.place = place
-      if (place.kind === 'spot') spotOwner.set(place.spot, person.key)
+      person.workspace = agent?.workspace ?? null
       settle(person)
+      applyWing(person)
       person.mixer.update(0)
     }
   }
@@ -228,7 +238,7 @@ export function createCast(scene, kit, floor) {
     return best
   }
 
-  const spawn = (key) => {
+  const spawn = (key, workspace = null) => {
     const avatar = key === 'you' ? executive : pickAvatar(key)
     const body = cloneSkinned(avatar.scene)
     const root = new THREE.Group()
@@ -238,12 +248,30 @@ export function createCast(scene, kit, floor) {
     root.add(hit)
     scene.add(root)
     const mixer = new THREE.AnimationMixer(body)
+    const head = headOf(body)
+    const hash = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
+    const wardrobe = new THREE.Color().setHSL((hash % 360) / 360, 0.32, 0.5)
+    let headMesh = null
+    body.traverse((part) => {
+      if (!part.isMesh || Array.isArray(part.material)) return
+      if (/head|face/i.test(part.name) && !headMesh) {
+        part.material = part.material.clone()
+        headMesh = part
+      }
+      if (key !== 'you' && CLOTHING.test(part.material?.name ?? '')) {
+        part.material = part.material.clone()
+        part.material.color.multiply(wardrobe)
+      }
+    })
     const person = {
       key,
+      workspace,
       avatar,
       root,
       hit,
-      head: headOf(body),
+      head,
+      headMesh,
+      headBase: { x: head?.rotation.x ?? 0, y: head?.rotation.y ?? 0 },
       mixer,
       clips: kit.motion[avatar.gender],
       m: kit.metrics[avatar.gender],
@@ -257,9 +285,14 @@ export function createCast(scene, kit, floor) {
       settle: null, // { from, to, t, then } while easing onto or off a lounge seat
       stayUntil: 0, // when a person at a hangout may move on to another
       leaving: false,
+      leaveAt: 0, // when a missing agent starts walking out
+      face: null, // key of someone at the same hangout to look at
+      sipUntil: 0,
+      ackUntil: 0, // brief look toward the door on arrival or departure
     }
     mixer.addEventListener('finished', (e) => e.action === person.action && finishTransition(person))
     people.set(key, person)
+    applyWing(person)
     return person
   }
 
@@ -309,6 +342,7 @@ export function createCast(scene, kit, floor) {
       person.mode = 'standing'
       play(person, 'stand_idle')
     }
+    person.mixer.update(0)
   }
 
   const fidget = (person, now = false) => {
@@ -378,19 +412,30 @@ export function createCast(scene, kit, floor) {
   }
 
   const goTo = (person, place) => {
-    // The desk chair makes way: pulled out ready before someone arrives, pushed aside as they
-    // stand up, and slid in under them only once they are lowering onto it.
-    if (person.place?.kind === 'desk' && place.kind !== 'desk') {
-      const rise = person.clips.stand_up.duration
-      person.place.desk.chair('out', person.mode === 'seated' ? { delay: 0.25 * rise, duration: 0.35 * rise } : { duration: 0.6 })
-    }
-    if (place.kind === 'desk') place.desk.chair('ready', { duration: 0.8 })
-    if (person.place?.kind === 'spot') spotOwner.delete(person.place.spot)
-    if (place.kind === 'spot') spotOwner.set(place.spot, person.key)
     const wasSeated = person.mode === 'seated'
-    const leaving = person.place && seatOf(person.place)
+    const oldPlace = person.place
+    const leaving = oldPlace && seatOf(oldPlace)
+    if (person.place?.kind === 'spot') {
+      spotOwner.delete(person.place.spot)
+      person.face = null
+    }
+    if (place.kind === 'spot') spotOwner.set(place.spot, person.key)
     person.place = place
     person.settle = null
+    if (REDUCED_MOTION) {
+      person.mode = 'idle'
+      person.path.length = 0
+      applyWing(person)
+      if (place.kind === 'exit') return remove(person)
+      return settle(person)
+    }
+    // The desk chair makes way: pulled out ready before someone arrives, pushed aside as they
+    // stand up, and slid in under them only once they are lowering onto it.
+    if (wasSeated && oldPlace?.kind === 'desk') {
+      const rise = person.clips.stand_up.duration
+      oldPlace.desk.chair('out', { delay: 0.25 * rise, duration: 0.35 * rise })
+    }
+    if (place.kind === 'desk') place.desk.chair('ready', { duration: 0.8 })
     if (wasSeated && leaving?.approach) {
       startSettling(person, person.root.position, leaving.approach.clone(), 'stand_idle', () => startWalking(person))
       return
@@ -425,6 +470,19 @@ export function createCast(scene, kit, floor) {
     if (!target) return arrive(person)
     const pos = person.root.position
     const to = walkDirection.subVectors(target, pos)
+    avoidance.set(0, 0, 0)
+    for (const other of people.values()) {
+      if (other === person || other.mode !== 'walking') continue
+      const dx = pos.x - other.root.position.x
+      const dz = pos.z - other.root.position.z
+      const d2 = dx * dx + dz * dz
+      if (d2 < 0.81 && d2 > 0.0001) {
+        const d = Math.sqrt(d2)
+        avoidance.x += (dx / d) * (0.9 - d)
+        avoidance.z += (dz / d) * (0.9 - d)
+      }
+    }
+    to.addScaledVector(avoidance, 0.55)
     const distance = to.length()
     const yaw = Math.atan2(to.x, to.z)
     turnToward(person, yaw, dt)
@@ -442,6 +500,31 @@ export function createCast(scene, kit, floor) {
     const delta = Math.atan2(Math.sin(yaw - r.y), Math.cos(yaw - r.y))
     r.y += Math.sign(delta) * Math.min(Math.abs(delta), TURN_RATE * dt)
     return Math.abs(delta) < 0.02
+  }
+  // Heads glance at the monitor, the door, a neighbour at a hangout, or an imaginary cup.
+  // The head bone already has a base pose; all of this is a small offset from it.
+  const animateGaze = (person, now) => {
+    if (!person.head) return
+    let yaw = 0
+    let pitch = 0
+    if (now < person.ackUntil) {
+      yaw = Math.atan2(floor.entrance.x - person.root.position.x, floor.entrance.z - person.root.position.z) - person.root.rotation.y
+      pitch = -0.04
+    } else if (person.face && (person.mode === 'seated' || person.mode === 'standing')) {
+      const other = people.get(person.face)
+      if (other) yaw = Math.atan2(other.root.position.x - person.root.position.x, other.root.position.z - person.root.position.z) - person.root.rotation.y
+    } else if (person.mode === 'seated') {
+      yaw = person.state === 'working' ? Math.sin(now / 2600 + person.key.length) * 0.09 : Math.sin(now / 4100) * 0.16
+      pitch = person.state === 'working' ? 0.12 : person.state === 'done' ? -0.05 : 0.04
+    }
+    if (now < person.sipUntil) pitch += 0.2
+    yaw = THREE.MathUtils.clamp(yaw, -0.6, 0.6)
+    person.head.rotation.y = THREE.MathUtils.lerp(person.head.rotation.y, person.headBase.y + yaw, 0.08)
+    person.head.rotation.x = THREE.MathUtils.lerp(person.head.rotation.x, person.headBase.x + pitch, 0.08)
+    if (person.headMesh?.material?.emissive) {
+      person.headMesh.material.emissive.setHex(GLOW[person.state] ?? GLOW.working)
+      person.headMesh.material.emissiveIntensity = 0.12
+    }
   }
 
   const arrive = (person) => {
@@ -522,7 +605,11 @@ export function createCast(scene, kit, floor) {
     person.stayUntil = stayEnd(now)
     if (!breaks || Math.random() > breaks.move) return
     const spot = pickSpot(person.key, person.place.spot.group)
-    if (spot) goTo(person, { kind: 'spot', spot })
+    if (!spot) return
+    person.face = breaks === BREAKS.mingle ? spotOwner.get(spot) ?? null : null
+    if (person.face === person.key) person.face = null
+    if (/coffee|cafe|bar/i.test(spot.group ?? '')) person.sipUntil = now + 2600
+    goTo(person, { kind: 'spot', spot })
   }
 
   const samePlace = (a, b) => a && b && a.kind === b.kind && a.desk === b.desk && a.spot === b.spot
@@ -541,6 +628,10 @@ export function createCast(scene, kit, floor) {
       next.place = current.place
       settle(next)
     },
+    setWing(workspace) {
+      wing = workspace ?? null
+      for (const person of people.values()) applyWing(person)
+    },
     // 'desk' | 'relax' | 'mingle'; the next sync moves people to match.
     setBreaks(style) {
       breaks = BREAKS[style] === undefined ? BREAKS.relax : BREAKS[style]
@@ -550,15 +641,20 @@ export function createCast(scene, kit, floor) {
       for (const agent of agents) {
         let person = people.get(agent.key)
         const stateChanged = person && person.state !== agent.state
-        if (person) person.state = agent.state
+        if (person) {
+          person.workspace = agent.workspace ?? person.workspace ?? null
+          person.leaving = false
+          person.leaveAt = 0
+          person.state = agent.state
+        }
         if (!person) {
           const place = desiredPlace(null, agent)
           if (!place) continue
           keep.add(agent.key)
-          person = spawn(agent.key)
+          person = spawn(agent.key, agent.workspace)
           person.state = agent.state
           if (place.kind === 'spot') spotOwner.set(place.spot, agent.key)
-          if (firstSync || place.kind === 'reserved') {
+          if (firstSync || REDUCED_MOTION || place.kind === 'reserved') {
             person.place = place
             settle(person)
           } else {
@@ -568,24 +664,31 @@ export function createCast(scene, kit, floor) {
             if (place.kind === 'desk') place.desk.chair('ready', { duration: 0.8 })
             startWalking(person)
           }
+            person.ackUntil = performance.now() + 1400
           continue
         }
         keep.add(agent.key)
+        applyWing(person)
         // Back before reaching the door: turn around instead of leaving an empty desk.
-        person.leaving = false
         const place = desiredPlace(person, agent)
         if (place && !samePlace(place, person.place)) goTo(person, place)
         else if (stateChanged && person.mode === 'seated') fidget(person, true)
       }
       for (const person of [...people.values()]) {
-        if (keep.has(person.key) || person.leaving) continue
-        person.leaving = true
-        goTo(person, { kind: 'exit' })
+        if (keep.has(person.key)) continue
+        if (!person.leaving) {
+          person.leaving = true
+          person.leaveAt = performance.now() + 2500
+        }
+        if (REDUCED_MOTION || (person.place?.kind !== 'exit' && performance.now() >= person.leaveAt && !MOVING.has(person.mode))) goTo(person, { kind: 'exit' })
+        person.ackUntil = performance.now() + 900
       }
     },
     update(dt) {
+      if (REDUCED_MOTION) return
       const now = performance.now()
       for (const person of people.values()) {
+        if (person.leaving && person.leaveAt && now >= person.leaveAt && person.place?.kind !== 'exit' && !MOVING.has(person.mode)) goTo(person, { kind: 'exit' })
         if (person.mode === 'walking') stepWalking(person, dt)
         else if (person.mode === 'aligning') stepAligning(person, dt)
         else if (person.mode === 'settling') stepSettling(person, dt)
@@ -593,6 +696,11 @@ export function createCast(scene, kit, floor) {
           (person.mode === 'seated' || person.mode === 'standing')) roam(person, now)
         else if (person.mode === 'seated' && now > person.nextFidget) fidget(person)
         person.mixer.update(dt)
+        if ((person.mode === 'seated' || person.mode === 'standing') && person.face) {
+          const other = people.get(person.face)
+          if (other) turnToward(person, Math.atan2(other.root.position.x - person.root.position.x, other.root.position.z - person.root.position.z), dt)
+        }
+        animateGaze(person, now)
       }
     },
     head(key) {

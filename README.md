@@ -21,8 +21,9 @@ change of scenery.
 | **Austin** | **Los Angeles** |
 | ![Example agents in the Austin office](docs/images/austin.png) | ![Example agents in the Los Angeles office](docs/images/los-angeles.png) |
 
-Make the office yours: choose a hub, customize name tags, set the camera, and decide
-how your agents spend their downtime.
+Make the office yours: choose a hub, customize name tags and the camera, decide how your agents
+spend their downtime, and set the lighting and weather outside the windows. Desks pick up small
+personal touches from their occupants; wall boards and monitors show your live team state.
 
 ![Office and name tag settings](docs/images/settings.png)
 
@@ -63,24 +64,33 @@ server's agents for you (see [Access and privacy](#access-and-privacy)).
 
 - Choose from twelve US tech hub offices in **Settings**. Desks stay assigned when you switch.
   Executive offices, meeting tables, and lounges use furnishings and layouts suited to each hub.
-- Working agents sit at their desks; agents needing attention are marked in amber or red, and
-  their name tag hops when they start waiting. Press **need you** in the bar to jump to each of
-  them in turn, longest waiting first. Finished agents can stay at their desks, relax, or mingle,
-  depending on your settings.
+- Working agents sit at their desks; agents needing attention are marked in amber or red, with a
+  glyph as well as a colour. Their name tag hops when they start waiting. Press **need you** in the
+  bar to glide to each of them in turn, longest waiting first. Finished agents can stay at their
+  desks, relax, or mingle, depending on your settings.
 - The CEO wears a business suit and works at a dedicated desk in the former rear workshop bay.
   Select the CEO or the executive desk for details.
   In **Settings → CEO avatar**, choose **Man** or **Woman**. The choice is shared across hubs.
+- Selecting a person or desk brings the camera to them; **Back to floor** or Escape returns to the
+  whole office. Drag the floor to pan, scroll to zoom, and double-click to reset. Hovering shows
+  a compact card with the task, project, branch and wait time.
 - Select a person, desk, or roster entry to see details; in the roster, arrow keys, Home and End
   move between agents. Press Escape or use × to close them.
-- The **Agents** tab shows the live roster. With more than twelve agents, those without a desk
-  hot-desk in the lounge and café while seats last; the roster lists everyone either way.
-  **Settings** controls tags, breaks, camera, skyline, local time of day, Christmas tree, and
-  battery saver. With **Local time of day** on, dusk and night follow the office's city: the sun
-  sets, the windows and sky go dark, and the room keeps its indoor lights. **Christmas tree**
-  puts a decorated tree with twinkling lights and presents in a clear corner of every office,
-  away from the walking routes.
-- Name tags can show the agent, task, or project, and can be limited to busy agents or hidden.
-  Finished agents have a quiet name-only tag.
+- The **Agents** tab shows the live roster. Search by name or task, filter by state, and choose a
+  workspace to show one wing. With more than twelve agents, those without a desk hot-desk in the
+  lounge and café while seats last; the roster lists everyone either way. Desk signals and tags
+  carry the same state glyphs as the roster.
+- A short activity line shows recent joins and state changes.
+- **Settings** controls tags, breaks, camera, skyline, local time of day, lighting, weather,
+  Christmas tree, the activity ticker, workspace grouping and battery saver. Each hub has its own
+  colour grade: **Local time of day** follows the city's dawn, golden hour and dusk; **Lighting**
+  adds fixed golden, overcast and night looks. **Weather** puts rain, snow or bright sun on the
+  hub's windows.
+- Name tags can show the agent, task, or project, and can be limited to active agents (working or
+  waiting) or hidden. A per-project stripe and state glyph keep them readable without relying on
+  colour alone.
+- People glance at their screens, the door and each other; clothing, posture and hangout
+  conversations vary by agent.
 
 The scene is a visual representation of agent state, not evidence that an agent is actually
 performing the depicted activity.
@@ -101,15 +111,14 @@ up next to local ones; their "for N min" counts from their last update.
 Settings are stored in the panel's local storage when available; otherwise they last only
 for the current session. Inspect the source and Orca's approval prompt before installing.
 
-## Performance
-
 The office targets 30 frames per second during movement and 15 while idle, and stops drawing
 while the panel is off screen. Battery saver halves those targets, disables ambient occlusion,
 renders at 1x pixel density and stops the name-tag animations. Ambient occlusion otherwise runs
 at half resolution, and idle shadow updates are throttled. If the device keeps falling well
 behind the frame rate for several seconds, the office turns ambient occlusion off and then drops
 to 1x pixel density for the rest of the session. Actual resource use and frame rates depend on
-the device, scene, and number of agents; use battery saver if needed.
+the device, scene, and number of agents; use battery saver if needed. The office honours the
+system's reduced-motion setting: people settle in place instead of walking, and tags stop moving.
 
 ## Development
 

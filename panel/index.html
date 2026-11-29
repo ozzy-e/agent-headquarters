@@ -61,6 +61,10 @@
       .backdrop.skyline-off img {
         display: none;
       }
+      /* Hub colour grade tints the sky behind the selected office. */
+      .backdrop {
+        background: linear-gradient(180deg, color-mix(in srgb, var(--grade, #a9bdce) 62%, #a9bdce), #dce3e8 29%, #e3e7ea);
+      }
       #office {
         position: absolute;
         inset: 0;
@@ -92,15 +96,16 @@
         isolation: isolate;
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         width: max-content;
-        padding: 2px 3px 2px 2px;
-        border-radius: 999px;
+        padding: 5px 6px 4px;
+        border: 1px solid rgba(255, 255, 255, 0.85);
+        border-radius: 10px;
         background: var(--tag-bg);
-        box-shadow: 0 0 0 0.5px rgba(20, 24, 30, 0.12), 0 2px 8px rgba(20, 24, 30, 0.18);
+        box-shadow: 0 2px 10px rgba(20, 24, 30, 0.22);
         color: var(--tag-ink);
         font-size: 11px;
-        line-height: 16px;
+        line-height: 14px;
         white-space: nowrap;
       }
       .tags .tag {
@@ -108,6 +113,35 @@
         left: 0;
         top: 0;
         will-change: transform;
+      }
+      /* Agent nameplates: a badge with a project band, one line until selected. */
+      .tags .tag-avatar {
+        width: 18px;
+        height: 18px;
+        border-radius: 6px;
+        font-size: 10px;
+      }
+      .tags .tag-project {
+        position: absolute;
+        top: 0;
+        left: 8px;
+        right: 8px;
+        width: auto;
+        height: 3px;
+        border-radius: 0 0 3px 3px;
+      }
+      .tags .tag-sub {
+        display: none;
+      }
+      .tags .tag.selected .tag-sub {
+        display: block;
+      }
+      .tags .tag[data-state='waiting']::before,
+      .tags .tag[data-state='blocked']::before {
+        display: none;
+      }
+      .tags .tag:not(.selected):not([data-state='waiting']):not([data-state='blocked']) .tag-stem {
+        display: none;
       }
       .tag[hidden] {
         display: none;
@@ -167,13 +201,17 @@
       .tag.selected .tag-title:not(:empty) {
         display: block;
       }
+      /* While the camera is on someone, the rest of the room stays visible but recedes. */
+      .tags.focused .tag:not(.selected) {
+        opacity: 0.45;
+      }
       .tag-status {
         display: flex;
         flex: none;
         align-items: center;
         gap: 3px;
-        padding: 0 3px;
-        border-radius: 999px;
+        padding: 0 4px;
+        border-radius: 6px;
         background: var(--tag-chip);
         font-size: 10px;
         font-weight: 700;
@@ -308,6 +346,40 @@
         background: var(--tag-bg);
         box-shadow: 0 0 0 1px rgba(20, 24, 30, 0.15);
       }
+      /* State is never colour alone: a project band and a state glyph carry meaning. */
+      .tag-project {
+        flex: none;
+        width: 3px;
+        align-self: stretch;
+        border-radius: 999px;
+        background: hsl(var(--project-hue, 220) 58% 52%);
+      }
+      .tag-mark {
+        display: none;
+        font-size: 10px;
+        font-style: normal;
+        font-weight: 900;
+      }
+      .tag[data-state='waiting'] .tag-mark,
+      .tag[data-state='blocked'] .tag-mark,
+      .tag[data-state='done'] .tag-mark {
+        display: inline;
+      }
+      .tag[data-state='waiting'] .tag-mark {
+        color: #7a4b00;
+        box-shadow: 0 0 0 1.5px currentColor;
+        border-radius: 50%;
+        padding: 0 2px;
+      }
+      .tag[data-state='blocked'] .tag-mark {
+        background: #fff;
+        color: #b3311c;
+        border-radius: 3px;
+        padding: 0 2px;
+      }
+      .tag[data-state='done'] .tag-mark {
+        color: #6b7280;
+      }
       @media (prefers-reduced-motion: reduce) {
         .tag::before,
         .tag.alert,
@@ -346,7 +418,8 @@
         display: flex;
         align-items: center;
         flex: none;
-        gap: 10px;
+        flex-wrap: wrap;
+        gap: 5px 10px;
         padding: 7px 8px 7px 10px;
       }
       header .tabs {
@@ -459,7 +532,7 @@
       #detail .meta {
         color: var(--orca-muted-foreground);
       }
-      #detail button {
+      #detail .close {
         position: absolute;
         top: 8px;
         right: 8px;
@@ -470,49 +543,298 @@
         font-size: 15px;
         cursor: pointer;
       }
+      #detail .back {
+        margin-top: 8px;
+      }
       #roster,
-      #settings {
+      #settings,
+      #map {
         overflow: auto;
         padding: 4px;
         border-top: 1px solid rgba(36, 39, 44, 0.08);
       }
-      #settings {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
-        align-items: stretch;
-        gap: 8px;
-        padding: 8px;
+      /* The roster's filters stay put while the list under them scrolls. */
+      #roster {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
       }
-      #settings[hidden],
-      #roster[hidden] {
+      #roster-list {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
+      }
+      #settings {
+        display: block;
+        padding: 0;
+      }
+      /* Settings is a small control deck: three sections behind a compact rail. */
+      .deck-input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .deck {
+        display: grid;
+        grid-template-columns: 72px minmax(0, 1fr);
+        min-height: 280px;
+        background: rgba(250, 251, 252, 0.96);
+        color: #24272c;
+      }
+      .deck-rail {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 8px 5px;
+        border-right: 1px solid rgba(36, 39, 44, 0.08);
+        background: rgba(36, 39, 44, 0.04);
+      }
+      .deck-button {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        padding: 9px 3px;
+        border-radius: 9px;
+        color: #565e69;
+        font-size: 10px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .deck-button b {
+        font-size: 18px;
+        font-weight: 500;
+      }
+      #settings:has(#deck-office:checked) .deck-button[for='deck-office'],
+      #settings:has(#deck-people:checked) .deck-button[for='deck-people'],
+      #settings:has(#deck-view:checked) .deck-button[for='deck-view'] {
+        background: #fff;
+        color: #24272c;
+        box-shadow: 0 1px 3px rgba(36, 39, 44, 0.14);
+      }
+      #settings:has(#deck-office:focus-visible) .deck-button[for='deck-office'],
+      #settings:has(#deck-people:focus-visible) .deck-button[for='deck-people'],
+      #settings:has(#deck-view:focus-visible) .deck-button[for='deck-view'] {
+        outline: 2px solid #6ea8ff;
+        outline-offset: 1px;
+      }
+      .deck-pages {
+        max-height: min(62vh, 520px);
+        overflow: auto;
+        padding: 4px 10px 10px;
+      }
+      .deck-page {
         display: none;
       }
-      .group {
-        display: grid;
-        align-content: start;
-        gap: 8px;
-        min-width: 0;
-        padding: 10px 12px 12px;
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.6);
-        border: 1px solid rgba(36, 39, 44, 0.06);
+      #settings:has(#deck-office:checked) .office-page,
+      #settings:has(#deck-people:checked) .people-page,
+      #settings:has(#deck-view:checked) .view-page {
+        display: block;
       }
-      .office-group {
+      #settings .group {
+        border-bottom-color: rgba(36, 39, 44, 0.08);
+      }
+      #settings .group h3,
+      #settings .setting,
+      #settings .setting > span:first-child {
+        color: #24272c;
+      }
+      #settings .group > :not(.setting) {
         grid-column: 1 / -1;
       }
-      .group h3 {
-        margin: 0;
-        font-size: 12px;
-        font-weight: 700;
+      #settings .setting small,
+      #settings .hint {
+        color: #565e69;
       }
-      .setting {
+      #settings .seg {
+        background: rgba(36, 39, 44, 0.07);
+      }
+      #settings .seg span {
+        color: #565e69;
+      }
+      #settings .seg input:checked + span {
+        background: #fff;
+        color: #24272c;
+        box-shadow: 0 1px 3px rgba(36, 39, 44, 0.16);
+      }
+      #settings .switch {
+        background: rgba(36, 39, 44, 0.22);
+      }
+      #settings .switch:checked {
+        background: var(--working-ink);
+      }
+      #settings .tag-preview {
+        background: linear-gradient(#cdd8df, #e3e8eb);
+      }
+      #settings[hidden],
+      #roster[hidden],
+      #ticker[hidden] {
+        display: none;
+      }
+      .roster-tools {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+        gap: 6px;
+        padding: 4px 4px 6px;
+      }
+      .roster-tools :is(input, select) {
+        min-width: 0;
+        min-height: 26px;
+        padding: 3px 10px;
+        border: 1px solid rgba(36, 39, 44, 0.12);
+        border-radius: 999px;
+        background: #fff;
+        color: inherit;
+        font: inherit;
+      }
+      .roster-tools select {
+        max-width: 150px;
+        text-overflow: ellipsis;
+      }
+      .roster-tools .seg {
+        grid-column: 1 / -1;
+      }
+      .roster-tools .seg span {
+        padding: 3px 6px;
+      }
+      .roster-summary {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 4px 10px;
-        min-height: 28px;
+        gap: 8px;
+        padding: 2px 8px 5px;
+        color: var(--orca-muted-foreground);
+        font-size: 11px;
+      }
+      .roster-summary button {
+        padding: 2px 8px;
+        border: 1px solid rgba(36, 39, 44, 0.14);
+        border-radius: 999px;
+        background: #fff;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      .roster-summary button[hidden] {
+        display: none;
+      }
+      /* Activity ticker: the last few arrivals, finishes and calls for help, one line each. */
+      #ticker {
+        display: grid;
+        flex: none;
+        gap: 1px;
+        margin: 0;
+        padding: 0 6px 5px;
+        list-style: none;
+      }
+      #ticker button {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        width: 100%;
+        min-width: 0;
+        padding: 1px 4px;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--orca-muted-foreground);
+        font: inherit;
+        font-size: 11px;
+        text-align: left;
+        cursor: pointer;
+      }
+      #ticker button:hover {
+        background: var(--orca-accent);
+      }
+      #ticker .dot {
+        flex: none;
+        margin: 0 2px 0 0;
+      }
+      #ticker .who {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: #24272c;
         font-weight: 600;
+      }
+      #ticker .what {
+        flex: none;
+      }
+      #ticker time {
+        flex: none;
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+      }
+      #inspect {
+        position: absolute;
+        z-index: 20;
+        max-width: 230px;
+        padding: 6px 9px;
+        border-radius: 8px;
+        background: rgba(24, 29, 37, 0.92);
+        color: #f4f6f9;
+        font-size: 11px;
+        line-height: 1.4;
+        pointer-events: none;
+        box-shadow: 0 4px 14px rgba(20, 24, 30, 0.28);
+      }
+      #inspect[hidden] {
+        display: none;
+      }
+      #inspect b {
+        display: block;
+        font-size: 12px;
+      }
+      #inspect span {
+        color: #b9c4d4;
+      }
+      .group {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 4px 10px;
+        min-width: 0;
+        padding: 6px 2px;
+        border-bottom: 1px solid rgba(36, 39, 44, 0.08);
+        border-radius: 0;
+        background: none;
+      }
+      .group:last-child {
+        border-bottom: 0;
+      }
+      .office-group {
+        display: block;
+        padding-top: 4px;
+      }
+      .group h3 {
+        grid-column: 1 / -1;
+        margin: 8px 2px 2px;
+        color: var(--orca-muted-foreground);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .setting {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: nowrap;
+        gap: 8px;
+        min-height: 26px;
+        padding: 2px;
+        font-weight: 600;
+      }
+      .setting > span:first-child {
+        flex: 1 1 auto;
+        min-width: 64px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       label.setting {
         flex-wrap: nowrap;
@@ -603,7 +925,7 @@
       .switch:checked::before {
         transform: translateX(14px);
       }
-      /* Office picker: one postcard per hub, its skyline behind the name. */
+      /* Office picker: one preview card per hub, its skyline behind the name. */
       .hubs {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
@@ -673,9 +995,12 @@
         display: flex;
         flex-wrap: wrap;
         gap: 6px;
-        padding: 9px 8px;
+        padding: 6px 8px;
         border-radius: 8px;
         background: linear-gradient(#cdd8df, #e3e8eb);
+      }
+      .tag-preview .tag-sub {
+        display: none;
       }
       .sr-only {
         position: absolute;
@@ -721,6 +1046,21 @@
         color: var(--orca-muted-foreground);
         font-size: 11px;
         font-weight: 600;
+      }
+      #roster .row-status::before {
+        margin-right: 3px;
+        font-weight: 900;
+      }
+      #roster .row-status.waiting::before {
+        content: '!';
+        color: #a25c00;
+      }
+      #roster .row-status.blocked::before {
+        content: '×';
+        color: #b3311c;
+      }
+      #roster .row-status.done::before {
+        content: '✓';
       }
       #roster .row-status.working {
         color: var(--working-ink);
@@ -768,7 +1108,8 @@
         header .tabs button,
         .seg span,
         label.setting,
-        #roster .row {
+        #roster .row,
+        .roster-tools :is(input, select) {
           min-height: 44px;
         }
       }
@@ -789,78 +1130,114 @@
           <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
         </div>
       </div>
-      <nav id="roster" aria-labelledby="tab-agents" hidden></nav>
+      <ol id="ticker" aria-label="Recent activity" hidden></ol>
+      <div id="inspect" hidden></div>
+      <nav id="roster" aria-labelledby="tab-agents" hidden>
+        <div class="roster-tools">
+          <input type="search" id="roster-search" placeholder="Search agents or tasks" aria-label="Search agents" />
+          <select id="roster-wing" aria-label="Workspace"></select>
+          <div class="seg seg-wide" id="roster-state" role="radiogroup" aria-label="Filter agents">
+            <label><input type="radio" name="rosterState" value="all" checked /><span>All</span></label>
+            <label><input type="radio" name="rosterState" value="needs" /><span>Need you</span></label>
+            <label><input type="radio" name="rosterState" value="working" /><span>Working</span></label>
+            <label><input type="radio" name="rosterState" value="done" /><span>Done</span></label>
+          </div>
+        </div>
+        <div class="roster-summary">
+          <span id="roster-summary-text" aria-live="polite"></span>
+          <button type="button" id="roster-clear" hidden>Clear filters</button>
+        </div>
+        <div id="roster-list"></div>
+      </nav>
       <form id="settings" aria-labelledby="tab-settings" hidden>
-        <section class="group office-group">
-          <h3>Office</h3>
-          <fieldset class="hubs" id="hubs" disabled>
-            <legend class="sr-only">Tech hub</legend>
-          </fieldset>
-          <p class="hint" id="hub-details" aria-live="polite"></p>
-        </section>
-        <section class="group">
-          <h3 id="ceo-avatar-label">CEO avatar</h3>
-          <div class="seg seg-wide" role="radiogroup" aria-labelledby="ceo-avatar-label">
-            <label><input type="radio" name="ceoAvatar" value="man" /><span>Man</span></label>
-            <label><input type="radio" name="ceoAvatar" value="woman" /><span>Woman</span></label>
+        <input class="deck-input" type="radio" name="deck" id="deck-office" checked />
+        <input class="deck-input" type="radio" name="deck" id="deck-people" />
+        <input class="deck-input" type="radio" name="deck" id="deck-view" />
+        <div class="deck">
+          <div class="deck-rail" role="tablist" aria-label="Settings section">
+            <label for="deck-office" class="deck-button"><b>⌂</b><span>Office</span></label>
+            <label for="deck-people" class="deck-button"><b>☺</b><span>People</span></label>
+            <label for="deck-view" class="deck-button"><b>◐</b><span>View</span></label>
           </div>
-        </section>
-        <section class="group">
-          <h3>Name tags</h3>
-          <div class="setting">
-            <span id="tags-label">Show tags for</span>
-            <div class="seg" role="radiogroup" aria-labelledby="tags-label">
-              <label><input type="radio" name="tags" value="all" /><span>Everyone</span></label>
-              <label><input type="radio" name="tags" value="active" /><span>Busy</span></label>
-              <label><input type="radio" name="tags" value="off" /><span>No one</span></label>
-            </div>
+          <div class="deck-pages">
+            <section class="deck-page office-page">
+              <div class="group">
+                <h3>Tech hub</h3>
+                <fieldset class="hubs" id="hubs" disabled>
+                  <legend class="sr-only">Tech hub</legend>
+                </fieldset>
+                <p class="hint" id="hub-details" aria-live="polite"></p>
+              </div>
+            </section>
+            <section class="deck-page people-page">
+              <div class="group">
+                <h3 id="ceo-avatar-label">CEO avatar</h3>
+                <div class="seg seg-wide" role="radiogroup" aria-labelledby="ceo-avatar-label">
+                  <label><input type="radio" name="ceoAvatar" value="man" /><span>Man</span></label>
+                  <label><input type="radio" name="ceoAvatar" value="woman" /><span>Woman</span></label>
+                </div>
+              </div>
+              <div class="group">
+                <h3>Name tags</h3>
+                <div class="setting">
+                  <span id="tags-label">Show tags for</span>
+                  <div class="seg" role="radiogroup" aria-labelledby="tags-label">
+                    <label><input type="radio" name="tags" value="all" /><span>Everyone</span></label>
+                    <label><input type="radio" name="tags" value="active" /><span>Active</span></label>
+                    <label><input type="radio" name="tags" value="off" /><span>No one</span></label>
+                  </div>
+                </div>
+                <div class="setting">
+                  <span id="tag-label-label">Tag shows</span>
+                  <div class="seg" role="radiogroup" aria-labelledby="tag-label-label">
+                    <label><input type="radio" name="tagLabel" value="agent" /><span>Agent</span></label>
+                    <label><input type="radio" name="tagLabel" value="task" /><span>Task</span></label>
+                    <label><input type="radio" name="tagLabel" value="project" /><span>Project</span></label>
+                  </div>
+                </div>
+                <div class="tag-preview" id="tag-preview" aria-hidden="true"></div>
+                <p class="hint" id="tags-hint" aria-live="polite"></p>
+              </div>
+              <div class="group">
+                <h3>When an agent finishes</h3>
+                <div class="seg seg-wide" role="radiogroup" aria-label="When an agent finishes">
+                  <label><input type="radio" name="breaks" value="desk" /><span>At desk</span></label>
+                  <label><input type="radio" name="breaks" value="relax" /><span>On a break</span></label>
+                  <label><input type="radio" name="breaks" value="mingle" /><span>Mingle</span></label>
+                </div>
+                <p class="hint" id="breaks-hint" aria-live="polite"></p>
+              </div>
+            </section>
+            <section class="deck-page view-page">
+              <div class="group">
+                <h3>Camera and light</h3>
+                <div class="setting">
+                  <span id="camera-label">Camera</span>
+                  <div class="seg" role="radiogroup" aria-labelledby="camera-label">
+                    <label><input type="radio" name="camera" value="auto" /><span>Auto</span></label>
+                    <label><input type="radio" name="camera" value="isometric" /><span>Angled</span></label>
+                    <label><input type="radio" name="camera" value="overhead" /><span>Top-down</span></label>
+                  </div>
+                </div>
+                <div class="setting">
+                  <span id="lighting-label">Lighting</span>
+                  <div class="seg seg-wide" role="radiogroup" aria-labelledby="lighting-label">
+                    <label><input type="radio" name="lighting" value="auto" /><span>Auto</span></label>
+                    <label><input type="radio" name="lighting" value="golden" /><span>Golden</span></label>
+                    <label><input type="radio" name="lighting" value="overcast" /><span>Overcast</span></label>
+                    <label><input type="radio" name="lighting" value="night" /><span>Night</span></label>
+                  </div>
+                </div>
+                <label class="setting"><span>City skyline<small>The hub's skyline above the building.</small></span><input class="switch" type="checkbox" name="city" /></label>
+                <label class="setting"><span>Local time of day<small>Dusk and night follow the office's city.</small></span><input class="switch" type="checkbox" name="daylight" /></label>
+                <label class="setting"><span>Hub weather<small>Rain, snow or bright sun at the windows.</small></span><input class="switch" type="checkbox" name="weather" /></label>
+                <label class="setting"><span>Christmas tree<small>A decorated tree with presents in every office.</small></span><input class="switch" type="checkbox" name="tree" /></label>
+                <label class="setting"><span>Activity ticker<small>Recent joins and state changes in the bar.</small></span><input class="switch" type="checkbox" name="ticker" /></label>
+                <label class="setting"><span>Battery saver<small>Half the frame rate and lighter shading.</small></span><input class="switch" type="checkbox" name="saver" /></label>
+              </div>
+            </section>
           </div>
-          <div class="setting">
-            <span id="tag-label-label">Tag shows</span>
-            <div class="seg" role="radiogroup" aria-labelledby="tag-label-label">
-              <label><input type="radio" name="tagLabel" value="agent" /><span>Agent</span></label>
-              <label><input type="radio" name="tagLabel" value="task" /><span>Task</span></label>
-              <label><input type="radio" name="tagLabel" value="project" /><span>Project</span></label>
-            </div>
-          </div>
-          <div class="tag-preview" id="tag-preview" aria-hidden="true"></div>
-        </section>
-        <section class="group">
-          <h3>When an agent finishes</h3>
-          <div class="seg seg-wide" role="radiogroup" aria-label="When an agent finishes">
-            <label><input type="radio" name="breaks" value="desk" /><span>At desk</span></label>
-            <label><input type="radio" name="breaks" value="relax" /><span>On a break</span></label>
-            <label><input type="radio" name="breaks" value="mingle" /><span>Mingle</span></label>
-          </div>
-          <p class="hint" id="breaks-hint" aria-live="polite"></p>
-        </section>
-        <section class="group">
-          <h3>View</h3>
-          <div class="setting">
-            <span id="camera-label">Camera</span>
-            <div class="seg" role="radiogroup" aria-labelledby="camera-label">
-              <label><input type="radio" name="camera" value="auto" /><span>Auto</span></label>
-              <label><input type="radio" name="camera" value="isometric" /><span>Angled</span></label>
-              <label><input type="radio" name="camera" value="overhead" /><span>Top-down</span></label>
-            </div>
-          </div>
-          <label class="setting">
-            <span>City skyline<small>The hub's skyline above the building.</small></span>
-            <input class="switch" type="checkbox" name="city" />
-          </label>
-          <label class="setting">
-            <span>Local time of day<small>Dusk and night follow the office's city.</small></span>
-            <input class="switch" type="checkbox" name="daylight" />
-          </label>
-          <label class="setting">
-            <span>Christmas tree<small>A decorated tree with presents in every office.</small></span>
-            <input class="switch" type="checkbox" name="tree" />
-          </label>
-          <label class="setting">
-            <span>Battery saver<small>Half the frame rate and lighter shading.</small></span>
-            <input class="switch" type="checkbox" name="saver" />
-          </label>
-        </section>
+        </div>
       </form>
       <section id="detail" aria-live="polite"></section>
     </header>
