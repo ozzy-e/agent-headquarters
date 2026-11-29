@@ -4,16 +4,18 @@
 // hangouts once the desks are taken.
 //
 // createOffice(host, { onPick }) renders into `host` and resolves once the office is built:
-//   setAgents(agents)  seats agents ({ key, state, workspace }) at desks; a desk keeps its agent for
-//                      life; each person carries a name tag
+//   setAgents(agents)  seats agents ({ key, state, workspace, title }) at desks; each desk keeps
+//                      its agent for life; the monitor and wall boards follow their state
 //   deskOf(key)        the desk number (1-based) an agent sits at, or null
-//   select(key|null)   brings that agent's name tag forward and shows its task
+//   select(key|null)   focuses that person and brings their name tag forward; null fits the floor
 //   setOptions(o)      tags ('all' | 'active' | 'off'), tagLabel ('agent' | 'task' | 'project'),
-//                      breaks ('desk' | 'relax' | 'mingle'), camera, city, saver, daylight
-//                      (follow the hub's local time of day) and tree (Christmas tree); any subset
-//   setHub(hub)       swaps the interior and window view without rebuilding the live cast
+//                      breaks ('desk' | 'relax' | 'mingle'), camera, city, saver, daylight, tree,
+//                      weather, lighting ('auto' | 'golden' | 'overcast' | 'night'), wing
+//                      (workspace to highlight) and ceoAvatar; any subset
+//   setHub(hub)        swaps the interior, window view and weather without rebuilding the cast
 //   dispose()
-// onPick(key|null) fires when a person or desk (or empty floor) is clicked.
+// onPick(key|null) fires when a person or desk (or empty floor) is clicked. Camera moves and
+// walking respect the system's reduced-motion setting.
 //
 // The room's light is baked: room.gltf carries a second UV set for lightmap.jpg, which holds
 // irradiance / LIGHTMAP_SCALE. Baked surfaces take no live lights; people, chairs, plants and the
@@ -53,12 +55,13 @@ const CHAIR = (seatX) => ({
   out: { x: -1.0, z: -0.5, turn: -0.45 },
 })
 const LOOK = {
-  working: { screen: 1.25, tint: 0xffffff, spill: 0.32, lamp: 0 },
-  waiting: { screen: 0.5, tint: 0xffe2bd, spill: 0.12, lamp: 1 },
-  blocked: { screen: 0.5, tint: 0xffd0b0, spill: 0.12, lamp: 1, pulse: true },
-  done: { screen: 0.16, tint: 0xb8c6d6, spill: 0, lamp: 0 },
-  empty: { screen: 0, tint: 0x000000, spill: 0, lamp: 0 },
+  working: { screen: 1.25, tint: 0xffffff, spill: 0.32, lamp: 0, signal: 0x2e8aff, note: 0 },
+  waiting: { screen: 0.5, tint: 0xffe2bd, spill: 0.12, lamp: 1, signal: 0xffad4d, note: 0xffad4d },
+  blocked: { screen: 0.5, tint: 0xffd0b0, spill: 0.12, lamp: 1, pulse: true, signal: 0xd64f35, note: 0xd64f35 },
+  done: { screen: 0.16, tint: 0xb8c6d6, spill: 0, lamp: 0, signal: 0x707981, note: 0 },
+  empty: { screen: 0, tint: 0x000000, spill: 0, lamp: 0, signal: 0x20262c, note: 0 },
 }
+const REDUCED_MOTION = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 
 const vec = (a) => new THREE.Vector3(...a)
 const asSpot = (s) => {
@@ -67,12 +70,21 @@ const asSpot = (s) => {
   return { ...s, pelvis: vec(s.pelvis), approach }
 }
 
-// 1 in daylight, 0 at night, easing through dawn (5:30–8:00) and dusk (17:00–19:30) local time.
-const daylightAt = (timeZone, date = new Date()) => {
+const localHour = (timeZone, date = new Date()) => {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(date)
   const value = (type) => Number(parts.find((part) => part.type === type).value)
-  const hour = value('hour') + value('minute') / 60
+  return value('hour') + value('minute') / 60
+}
+// 1 in daylight, 0 at night, easing through dawn (5:30–8:00) and dusk (17:00–19:30) local time.
+const daylightAt = (timeZone, date = new Date()) => {
+  const hour = localHour(timeZone, date)
   return THREE.MathUtils.smoothstep(hour, 5.5, 8) * (1 - THREE.MathUtils.smoothstep(hour, 17, 19.5))
+}
+// How golden the light is: strongest through sunrise and sunset, zero at noon and midnight.
+const warmthAt = (timeZone, date = new Date()) => {
+  const hour = localHour(timeZone, date)
+  return Math.max(THREE.MathUtils.smoothstep(hour, 5, 7) * (1 - THREE.MathUtils.smoothstep(hour, 8, 10)),
+    THREE.MathUtils.smoothstep(hour, 16, 18) * (1 - THREE.MathUtils.smoothstep(hour, 19, 21)))
 }
 
 // Whether WebGPU really works here: an adapter, and a canvas that hands out a WebGPU context.
@@ -116,7 +128,7 @@ async function createRenderer() {
   throw new Error(`This Orca gave the panel no usable graphics (neither WebGPU nor WebGL 2): ${last?.message ?? last}`)
 }
 
-export async function createOffice(host, { onPick }) {
+export async function createOffice(host, { onPick, onHover } = {}) {
   const layout = await (await fetch('./assets/office/layout.json')).json()
   const newYorkFloor = {
     entrance: vec(layout.floor.entrance),
@@ -164,7 +176,24 @@ export async function createOffice(host, { onPick }) {
   const { sun, hemi } = buildLight(scene, layout)
   let activeInterior = null
   let hubRequest = 0
-  const setHub = async ({ id, skyline, timeZone, baked, tree: treeSpot }) => {
+  // One transparent canvas reused by every hub's window panes; its geometry is rebuilt per hub.
+  const weatherCanvas = Object.assign(document.createElement('canvas'), { width: 768, height: 360 })
+  const weatherTexture = new THREE.CanvasTexture(weatherCanvas)
+  weatherTexture.colorSpace = THREE.SRGBColorSpace
+  const weatherMaterial = new THREE.MeshBasicMaterial({ map: weatherTexture, transparent: true, depthWrite: false, toneMapped: false })
+  let weather = null
+  let weatherType = hubById(DEFAULT_HUB).weather
+  let showWeather = true
+  const buildWeather = () => {
+    weather?.dispose()
+    weather = null
+    if (!showWeather || !weatherType || weatherType === 'clear') return
+    const windows = activeInterior?.windows ?? layout.windows
+    weather = createWeatherOverlay(scene, layout.room, windows, weatherType, weatherMaterial, activeInterior ? 0.115 : 0.515)
+  }
+  let grade = hubById(DEFAULT_HUB).grade
+  const gradeColor = new THREE.Color()
+  const setHub = async ({ id, skyline, timeZone, baked, tree: treeSpot, weather: hubWeather, grade: hubGrade }) => {
     const request = ++hubRequest
     let next = null
     if (!baked) {
@@ -207,6 +236,12 @@ export async function createOffice(host, { onPick }) {
     placeTree()
     applyDaylight(true)
     placeTags()
+    weatherType = hubWeather
+    buildWeather()
+    grade = hubGrade ?? hubById(id).grade
+    gradeColor.setHex(grade.sky)
+    document.documentElement.style.setProperty('--grade', grade.ink)
+    activeInterior?.setBoardView?.(boardView([...agentsByKey.values()]))
   }
   const desks = newYorkDesks.map((pose, index) => buildDesk(scene, kit, layout.desk, pose, index))
   const ceoDesk = buildDesk(scene, kit, {
@@ -244,20 +279,37 @@ export async function createOffice(host, { onPick }) {
   const INDOOR = new THREE.Color(0xffdcb8)
   const NIGHT_VIEW = new THREE.Color(0x27324c)
   const DAY_VIEW = new THREE.Color(0xffffff)
+  const BASE_LIGHT = { sun: sun.color.clone(), sky: hemi.color.clone(), ground: hemi.groundColor.clone() }
+  // Lighting presets share the daylight curve: auto follows the city's clock, golden and overcast
+  // hold a fixed mood, and night forces the dark end so screens, lamps and tags carry the room.
+  const PRESETS = {
+    auto: { sun: BASE_LIGHT.sun, sky: BASE_LIGHT.sky, ground: BASE_LIGHT.ground, sunScale: 1, hemiScale: 1, envScale: 1, bakeScale: 1 },
+    golden: { sun: new THREE.Color(0xffc07c), sky: new THREE.Color(0xffd3ae), ground: new THREE.Color(0x8b6b56), sunScale: 1.08, hemiScale: 0.9, envScale: 0.92, bakeScale: 0.95, fixed: true },
+    overcast: { sun: new THREE.Color(0xe7f0ff), sky: new THREE.Color(0xdfe8f2), ground: new THREE.Color(0x9aa5ad), sunScale: 0.3, hemiScale: 1.25, envScale: 1.15, bakeScale: 1.05, fixed: true },
+    night: { sun: new THREE.Color(0x8fa8df), sky: new THREE.Color(0x8ba1cf), ground: new THREE.Color(0x53627e), sunScale: 0.12, hemiScale: 0.8, envScale: 0.62, bakeScale: 0.35, dark: true },
+  }
   let localTime = 'America/New_York'
   let followTime = false
   let daylight = 1
+  let lighting = 'auto'
+  let lastLighting = ''
   const applyDaylight = (force = false) => {
-    const d = followTime ? daylightAt(localTime) : 1
-    if (d === daylight && !force) return
+    const preset = PRESETS[lighting] ?? PRESETS.auto
+    const d = preset.dark ? 0 : preset.fixed ? 1 : followTime ? daylightAt(localTime) : 1
+    if (d === daylight && lighting === lastLighting && !force) return
     daylight = d
-    sun.intensity = DAY.sun * d
-    hemi.intensity = DAY.hemi * (0.7 + 0.3 * d)
-    hemi.color.copy(INDOOR).lerp(DAY.sky, d)
-    scene.environmentIntensity = DAY.environment * (0.6 + 0.4 * d)
-    for (const m of bakedMaterials) m.lightMapIntensity = LIGHTMAP_SCALE * Math.PI * (0.35 + 0.65 * d)
+    lastLighting = lighting
+    const warm = lighting === 'golden' ? 1 : lighting === 'auto' && followTime ? warmthAt(localTime) : 0
+    sun.color.copy(preset.sun).lerp(gradeColor.setHex(grade.sun), 0.28).lerp(gradeColor.setHex(grade.warm), warm * 0.55)
+    hemi.color.copy(INDOOR).lerp(preset.sky, d).lerp(gradeColor.setHex(grade.sky), 0.24)
+    hemi.groundColor.copy(preset.ground).lerp(gradeColor.setHex(grade.ground), 0.2)
+    sun.intensity = DAY.sun * preset.sunScale * d * (1 + warm * 0.08)
+    hemi.intensity = DAY.hemi * preset.hemiScale * (0.7 + 0.3 * d)
+    scene.environmentIntensity = DAY.environment * preset.envScale * (0.6 + 0.4 * d)
+    for (const m of bakedMaterials) m.lightMapIntensity = LIGHTMAP_SCALE * Math.PI * preset.bakeScale * (0.35 + 0.65 * d)
     for (const view of [streetView, activeInterior?.view]) view?.color.copy(NIGHT_VIEW).lerp(DAY_VIEW, d)
     document.documentElement.style.setProperty('--daylight', String(d))
+    document.documentElement.style.setProperty('--warmth', String(warm))
     document.documentElement.classList.toggle('dim', d < 1)
     sun.shadow.needsUpdate = true
   }
@@ -315,7 +367,7 @@ export async function createOffice(host, { onPick }) {
       return { ...agent, main: 'You', sub: 'The CEO', ceo: true }
     }
     const [main, sub] = tagText(agent, tagLabel)
-    return { state: agent.state, kind: agent.kind, label: agent.label, main, sub, title: agent.title }
+    return { state: agent.state, kind: agent.kind, label: agent.label, workspace: agent.workspace, main, sub, title: agent.title }
   }
   const needsYou = (state) => state === 'waiting' || state === 'blocked'
   const syncTags = (agents) => {
@@ -396,6 +448,28 @@ export async function createOffice(host, { onPick }) {
   const seatOf = new Map()
   let agentsByKey = new Map()
   let synced = false
+  // The wall boards need a compact, stable view of the team. Needs-you agents come first, oldest
+  // first, so the queue reads the same as the bar's "need you" cycle.
+  const boardView = (list) => {
+    const needs = list
+      .filter((a) => a && (a.state === 'waiting' || a.state === 'blocked'))
+      .sort((a, b) => a.since - b.since)
+      .map((a) => ({ label: a.label || a.title || a.kind || 'Agent', workspace: a.workspace || '' }))
+    const counts = new Map()
+    for (const a of list) {
+      const name = a?.workspace || 'No workspace'
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+    const projects = [...counts]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    return {
+      needs,
+      working: list.filter((a) => a?.state === 'working').length,
+      done: list.filter((a) => a?.state === 'done').length,
+      projects,
+    }
+  }
   const setAgents = (agents) => {
     agentsByKey = new Map(agents.map((a) => [a.key, a]))
     for (const [key, desk] of seatOf) {
@@ -410,13 +484,18 @@ export async function createOffice(host, { onPick }) {
       free.agent = agent.key
       seatOf.set(agent.key, free)
     }
-    desks.forEach((desk) => desk.show(desk.agent ? agentsByKey.get(desk.agent).state : 'empty'))
+    for (const desk of desks) {
+      const agent = desk.agent ? agentsByKey.get(desk.agent) : null
+      desk.show(agent?.state ?? 'empty', agent)
+      desk.personalize(desk.agent)
+    }
     // People are placed on the first sync and walk for every change after it.
-    castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null }]))
+    castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null, workspace: a.workspace }]))
     castRoster.set(CEO.key, CEO)
     cast.sync(castRoster.values(), !synced)
     synced = true
     syncTags([...agents, CEO_TAG])
+    activeInterior?.setBoardView?.(boardView(agents))
   }
 
   // Fit the occupied floor at every width; only the outer edges of the brick facade can bleed.
@@ -431,6 +510,52 @@ export async function createOffice(host, { onPick }) {
   let city = true
   let framedCamera
   let framedCity
+  // The fitted camera is kept as a base; focus eases its view centre toward a person's head and
+  // narrows the orthographic frustum. Reduced motion jumps straight to the final view.
+  const FOCUS_ZOOM = 2.1
+  const basePosition = new THREE.Vector3()
+  const focusTarget = new THREE.Vector3()
+  let baseCenterRight = 0
+  let baseCenterUp = 0
+  let baseTop = 1
+  let baseRight = 1
+  let focusKey = null
+  let focusAmount = 0
+  let panR = 0
+  let panU = 0
+  let userZoom = 1
+  let focusSpeed = 5
+  const applyFocus = () => {
+    let right = baseCenterRight
+    let up = baseCenterUp
+    if (focusKey) {
+      const head = cast.head(focusKey)
+      if (head) focusTarget.copy(head)
+      else if (seatOf.has(focusKey)) focusTarget.copy(seatOf.get(focusKey).seat.pelvis).setY(1)
+      else focusTarget.set(0, 1, 0)
+      focusTarget.y += 0.12
+      right = THREE.MathUtils.lerp(baseCenterRight, focusTarget.dot(screenRight), focusAmount)
+      up = THREE.MathUtils.lerp(baseCenterUp, focusTarget.dot(screenUp), focusAmount)
+    }
+    camera.position.copy(basePosition)
+      .addScaledVector(screenRight, right - baseCenterRight + panR)
+      .addScaledVector(screenUp, up - baseCenterUp + panU)
+    const zoom = (1 + (FOCUS_ZOOM - 1) * focusAmount) * userZoom
+    camera.top = baseTop / zoom
+    camera.bottom = -camera.top
+    camera.right = baseRight / zoom
+    camera.left = -camera.right
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+  }
+  const stepFocus = (dt) => {
+    if (!focusKey && focusAmount === 0) return
+    const wanted = focusKey ? 1 : 0
+    focusAmount = REDUCED_MOTION || Math.abs(wanted - focusAmount) < 0.008
+      ? wanted
+      : focusAmount + (wanted - focusAmount) * Math.min(1, dt * focusSpeed)
+    applyFocus()
+  }
   const fit = () => {
     const w = Math.max(host.clientWidth, 1)
     const h = Math.max(host.clientHeight, 1)
@@ -466,15 +591,15 @@ export async function createOffice(host, { onPick }) {
     const scale = Math.min((w - gutter) / frameWidth, (h - topInset - gutter) / frameHeight)
     if (resized) renderer.setSize(w, h, false)
     const height = h / scale
-    camera.position
-      .addScaledVector(screenRight, (leftEdge + rightEdge + gutter / scale) / 2)
-      .addScaledVector(screenUp, topEdge + (topInset - h / 2) / scale)
-    camera.top = height / 2
-    camera.bottom = -camera.top
-    camera.right = w / (2 * scale)
-    camera.left = -camera.right
-    camera.updateProjectionMatrix()
-    camera.updateMatrixWorld()
+    const shiftR = (leftEdge + rightEdge + gutter / scale) / 2
+    const shiftU = topEdge + (topInset - h / 2) / scale
+    camera.position.addScaledVector(screenRight, shiftR).addScaledVector(screenUp, shiftU)
+    basePosition.copy(camera.position)
+    baseCenterRight = shiftR
+    baseCenterUp = shiftU
+    baseTop = height / 2
+    baseRight = w / (2 * scale)
+    applyFocus()
     // Size for the highest projected end of the facade, not just the point nearest the camera.
     // Its final row continues out of the viewport rather than leaving a floating corner.
     const facadeEnds = Math.max(
@@ -490,20 +615,78 @@ export async function createOffice(host, { onPick }) {
     pipeline.render()
   }
 
-  // Picking: people first, then desks.
+  // Picking, hover inspect, drag to pan, wheel to zoom, double-click to reset the view.
   const raycaster = new THREE.Raycaster()
   const pointer = new THREE.Vector2()
   let down = null
-  renderer.domElement.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }))
-  renderer.domElement.addEventListener('pointerup', (e) => {
-    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return
+  let dragged = false
+  let lastHover = 0
+  const infoFor = (key, desk) => {
+    const agent = key === 'you' ? CEO_TAG : key && agentsByKey.get(key)
+    return desk && !agent
+      ? { key: null, desk, state: 'empty', title: 'Empty desk' }
+      : agent && { key, desk, title: agent.title, label: agent.label, workspace: agent.workspace, branch: agent.branch, state: agent.state, since: agent.since }
+  }
+  const targetAt = (event) => {
     const rect = renderer.domElement.getBoundingClientRect()
-    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1)
+    pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1)
     raycaster.setFromCamera(pointer, camera)
     const person = cast.pick(raycaster)
-    if (person) return onPick(person)
+    if (person) return infoFor(person, desks.indexOf(seatOf.get(person)) + 1 || null)
     const hit = raycaster.intersectObjects(pickableDesks.map((d) => d.hit))[0]
-    onPick(hit ? pickableDesks.find((d) => d.hit === hit.object).agent : null)
+    const desk = hit ? pickableDesks.find((d) => d.hit === hit.object) : null
+    return desk ? infoFor(desk.agent, desks.indexOf(desk) + 1 || null) : null
+  }
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    down = { x: e.clientX, y: e.clientY }
+    dragged = false
+  })
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (down) {
+      const dx = e.clientX - down.x
+      const dy = e.clientY - down.y
+      if (Math.hypot(dx, dy) > 6) dragged = true
+      if (dragged) {
+        const rect = renderer.domElement.getBoundingClientRect()
+        panR -= dx * (camera.right - camera.left) / Math.max(1, rect.width)
+        panU += dy * (camera.top - camera.bottom) / Math.max(1, rect.height)
+        down = { x: e.clientX, y: e.clientY }
+        applyFocus()
+      }
+      return
+    }
+    const now = performance.now()
+    if (onHover && now - lastHover > 60) {
+      const info = targetAt(e)
+      if (info) onHover({ ...info, x: e.clientX, y: e.clientY })
+      else onHover(null)
+    }
+  })
+  renderer.domElement.addEventListener('pointerleave', () => onHover?.(null))
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!down) return
+    const moved = dragged || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6
+    down = null
+    if (moved) return
+    const target = targetAt(e)
+    if (target?.key) return onPick(target.key)
+    if (target?.desk) {
+      const desk = pickableDesks[target.desk - 1]
+      return onPick(desk?.agent ?? null)
+    }
+    onPick(null)
+  })
+  renderer.domElement.addEventListener('wheel', (e) => {
+    e.preventDefault()
+    userZoom = THREE.MathUtils.clamp(userZoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.5, 3)
+    applyFocus()
+  }, { passive: false })
+  renderer.domElement.addEventListener('dblclick', () => {
+    panR = panU = 0
+    userZoom = 1
+    focusKey = null
+    applyFocus()
+    onPick(null)
   })
 
   // People always breathe and fidget, so the office renders continuously, but only as fast as
@@ -540,6 +723,8 @@ export async function createOffice(host, { onPick }) {
     const dt = pending
     pending = 0
     cast.update(dt)
+    stepFocus(dt)
+    weather?.tick(now)
     for (const desk of desks) desk.tick(now)
     if (tree?.group.visible) tree.tick(now)
     placeTags()
@@ -570,9 +755,20 @@ export async function createOffice(host, { onPick }) {
     setAgents,
     deskOf: (key) => (seatOf.has(key) ? desks.indexOf(seatOf.get(key)) + 1 : null),
     setHub,
-    select(key) {
+    select(key, cinematic = false) {
       selectedKey = key
+      focusKey = key
+      focusSpeed = cinematic ? 1.7 : 5
+      tagLayer.classList.toggle('focused', Boolean(key))
       for (const [k, entry] of tags) entry.tag.el.classList.toggle('selected', k === key)
+      if (!key) {
+        panR = panU = 0
+        userZoom = 1
+      }
+      if (REDUCED_MOTION) {
+        focusAmount = key ? 1 : 0
+        applyFocus()
+      }
     },
     setOptions(o) {
       if ('ceoAvatar' in o) cast.setExecutiveAvatar(o.ceoAvatar)
@@ -598,6 +794,15 @@ export async function createOffice(host, { onPick }) {
         followTime = o.daylight
         applyDaylight(true)
       }
+      if ('wing' in o) cast.setWing(o.wing)
+      if ('lighting' in o && o.lighting !== lighting) {
+        lighting = o.lighting
+        applyDaylight(true)
+      }
+      if ('weather' in o && o.weather !== showWeather) {
+        showWeather = o.weather
+        buildWeather()
+      }
       fit()
       if ('saver' in o && o.saver !== saver) {
         saver = o.saver
@@ -609,6 +814,9 @@ export async function createOffice(host, { onPick }) {
       clearInterval(clock)
       loftExecutive.dispose()
       tree?.dispose()
+      weather?.dispose()
+      weatherTexture.dispose()
+      weatherMaterial.dispose()
       onScreen.disconnect()
       run(false)
       resize.disconnect()
@@ -862,6 +1070,115 @@ function buildHubWindows(group, room, windows, image) {
   }
 }
 
+// One transparent canvas painted over the window bays. Rain and snow are redrawn at about 11 fps;
+// the gentle sun wash is painted once. No extra lights or post-processing are involved.
+function drawWeather(canvas, type, now) {
+  const g = canvas.getContext('2d')
+  const w = canvas.width
+  const h = canvas.height
+  g.clearRect(0, 0, w, h)
+  if (type === 'sun') {
+    const light = g.createRadialGradient(w * 0.78, h * 0.2, 0, w * 0.78, h * 0.2, h * 1.05)
+    light.addColorStop(0, 'rgba(255,227,163,0.34)')
+    light.addColorStop(0.45, 'rgba(255,215,150,0.12)')
+    light.addColorStop(1, 'rgba(255,215,150,0)')
+    g.fillStyle = light
+    g.fillRect(0, 0, w, h)
+    return
+  }
+  if (type === 'rain') {
+    g.strokeStyle = 'rgba(214,233,255,0.38)'
+    g.lineWidth = 1.4
+    for (let i = 0; i < 110; i++) {
+      const x = (i * 137.5 + now * 0.062) % w
+      const y = (i * 83 + now * 0.42) % (h + 28) - 14
+      g.beginPath()
+      g.moveTo(x, y)
+      g.lineTo(x - 7, y + 19)
+      g.stroke()
+    }
+    return
+  }
+  g.fillStyle = 'rgba(248,251,255,0.72)'
+  for (let i = 0; i < 80; i++) {
+    const x = (i * 97 + Math.sin(now / 900 + i) * 17 + w) % w
+    const y = (i * 53 + now * 0.035) % (h + 20) - 10
+    g.beginPath()
+    g.arc(x, y, 1.2 + (i % 3) * 0.65, 0, Math.PI * 2)
+    g.fill()
+  }
+}
+
+function createWeatherOverlay(scene, room, windows, type, material, offset) {
+  const texture = material.map
+  drawWeather(texture.image, type, 0)
+  texture.needsUpdate = true
+  const group = new THREE.Group()
+  const geometries = []
+  const { right, back, front } = room
+  const { centres, width, sill, head } = windows
+  const height = head - sill
+  const span = front - back
+  for (const z of centres) {
+    const geometry = new THREE.PlaneGeometry(width, height)
+    const uv = geometry.attributes.uv
+    for (let i = 0; i < uv.count; i++) uv.setX(i, (z - width / 2 - back + width * uv.getX(i)) / span)
+    geometries.push(geometry)
+    const pane = new THREE.Mesh(geometry, material)
+    pane.rotation.y = -Math.PI / 2
+    pane.position.set(right + offset, (head + sill) / 2, z)
+    group.add(pane)
+  }
+  scene.add(group)
+  let drawn = 0
+  return {
+    group,
+    tick(now) {
+      if (!group.visible || type === 'sun' || now - drawn < 90) return
+      drawn = now
+      drawWeather(texture.image, type, now)
+      texture.needsUpdate = true
+    },
+    dispose() {
+      group.removeFromParent()
+      for (const geometry of geometries) geometry.dispose()
+    },
+  }
+}
+
+// A screen-sized card: the agent's task and status, drawn as unreadable editor blocks plus a few
+// readable words. Updated only when the seated agent or their state changes.
+function drawDeskScreen(canvas, agent) {
+  const g = canvas.getContext('2d')
+  const w = canvas.width
+  const h = canvas.height
+  g.fillStyle = '#141821'
+  g.fillRect(0, 0, w, h)
+  g.fillStyle = '#1c222e'
+  g.fillRect(0, 0, 120, h)
+  g.fillRect(0, h - 100, w, 100)
+  if (!agent) return
+  const tint = agent.state === 'waiting' ? '#ffad4d' : agent.state === 'blocked' ? '#e86148' : agent.state === 'done' ? '#aeb9c6' : '#7aa2f7'
+  g.fillStyle = tint
+  g.fillRect(0, 0, w, 8)
+  g.fillStyle = '#e9edf5'
+  g.font = '600 30px system-ui, sans-serif'
+  g.fillText((agent.label || agent.kind || 'Agent').slice(0, 26), 20, 52, w - 40)
+  g.fillStyle = '#a9b8cd'
+  g.font = '22px system-ui, sans-serif'
+  g.fillText((agent.title || 'Idle').slice(0, 40), 20, 88, w - 40)
+  g.fillStyle = '#778398'
+  g.fillRect(138, 126, w - 172, 14)
+  for (let y = 156; y < h - 106; y += 26) {
+    const width = 90 + ((y * 37) % (w - 280))
+    g.fillStyle = y % 3 ? '#53627a' : tint
+    g.fillRect(138, y, Math.min(width, w - 170), 7)
+  }
+  g.fillStyle = tint
+  g.font = '600 20px monospace'
+  g.fillText(agent.state === 'working' ? 'WORKING' : agent.state === 'done' ? 'DONE' : 'NEEDS YOU', 20, h - 58)
+}
+
 // Live light for what moves: people, their chairs, the plants. It matches the bake: daylight from
 // the window corner and soft fill from the room. Returns the sun, whose shadow map the render
 // loop refreshes only as often as people move, and the room's fill light.
@@ -893,12 +1210,15 @@ function buildDesk(scene, kit, desk, at, index) {
   scene.add(group)
   const chairs = CHAIR(desk.seatX)
 
+  const screenCanvas = Object.assign(document.createElement('canvas'), { width: 512, height: 288 })
+  const screenTexture = new THREE.CanvasTexture(screenCanvas)
+  screenTexture.colorSpace = THREE.SRGBColorSpace
   const screenMaterial = new THREE.MeshStandardMaterial({
     color: 0x050506,
     roughness: 0.22,
     metalness: 0,
     emissive: 0xffffff,
-    emissiveMap: kit.screens[index % kit.screens.length],
+    emissiveMap: screenTexture,
     emissiveIntensity: 0,
   })
   for (const s of desk.screens) {
@@ -929,6 +1249,44 @@ function buildDesk(scene, kit, desk, at, index) {
   const spill = card(0x9cc4ff, 0.9, 0.02, 0)
   const pool = card(0xffa54a, 0.6, lamp.x, lamp.z)
 
+  // A note card beside the keyboard makes the needs-you states readable even with tags hidden.
+  const noteMaterial = new THREE.MeshBasicMaterial({ color: 0xffad4d, transparent: true, opacity: 0, depthWrite: false })
+  const note = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.13), noteMaterial)
+  note.rotation.x = -Math.PI / 2
+  note.position.set(lamp.x - 0.3, 0.7555, lamp.z + 0.28)
+  group.add(note)
+
+  // Three small desk identities, chosen by a hash of the agent key. They share their materials,
+  // so changing an occupant only recolours and toggles what is already built.
+  const props = new THREE.Group()
+  group.add(props)
+  const accent = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 })
+  const paper = new THREE.MeshStandardMaterial({ color: 0xe9e4d5, roughness: 0.9 })
+  const leaf = new THREE.MeshStandardMaterial({ color: 0x4b7952, roughness: 0.85 })
+  const piece = (geometry, material, x, y, z) => {
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.position.set(x, y, z)
+    return mesh
+  }
+  const variants = []
+  const mug = new THREE.Group()
+  mug.add(piece(new THREE.CylinderGeometry(0.048, 0.042, 0.09, 14), accent, -0.21, 0.8, -0.32))
+  mug.add(piece(new THREE.BoxGeometry(0.22, 0.018, 0.16), paper, -0.02, 0.762, -0.36))
+  variants.push(mug)
+  const plant = new THREE.Group()
+  plant.add(piece(new THREE.CylinderGeometry(0.055, 0.04, 0.09, 14), accent, -0.16, 0.796, -0.34))
+  plant.add(piece(new THREE.SphereGeometry(0.085, 12, 8), leaf, -0.16, 0.89, -0.34))
+  variants.push(plant)
+  const photo = new THREE.Group()
+  photo.add(piece(new THREE.BoxGeometry(0.17, 0.016, 0.13), accent, -0.12, 0.765, -0.34))
+  photo.add(piece(new THREE.BoxGeometry(0.13, 0.012, 0.09), paper, -0.12, 0.778, -0.34))
+  variants.push(photo)
+  for (const variant of variants) {
+    variant.visible = false
+    props.add(variant)
+  }
+  props.visible = false
+
   const chair = kit.chair.clone(true)
   if (desk.chairColor !== undefined) {
     chair.traverse((part) => {
@@ -944,12 +1302,15 @@ function buildDesk(scene, kit, desk, at, index) {
   const hit = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.3, 1.4), new THREE.MeshBasicMaterial({ visible: false }))
   hit.position.set(-0.4, 0.65, 0)
   group.add(hit)
-  // A blue strip at the back of the desktop stays readable even with name tags turned off.
-  const signal = new THREE.Mesh(kit.deskSignal.geometry, kit.deskSignal.material)
+  // A strip at the back of the desktop marks the occupant's state even with name tags turned off.
+  const signalMaterial = kit.deskSignal.material.clone()
+  const signal = new THREE.Mesh(kit.deskSignal.geometry, signalMaterial)
   signal.position.set(0.412, 0.757, 0)
   group.add(signal)
 
   let look = LOOK.empty
+  let screenKey = ''
+  let propKey = null
   let move = null // the chair's current slide, if any
   const poseChair = (x, z, turn) => {
     chair.position.set(x, 0, z)
@@ -978,9 +1339,34 @@ function buildDesk(scene, kit, desk, at, index) {
       const start = performance.now() + delay * 1000
       move = { from: { x: chair.position.x, z: chair.position.z, turn: chair.rotation.y - Math.PI / 2 }, to, start, end: start + duration * 1000 }
     },
-    show(state) {
+    personalize(key) {
+      if (key === propKey) return
+      propKey = key
+      if (!key) {
+        props.visible = false
+        return
+      }
+      const hash = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
+      accent.color.setHSL((hash % 360) / 360, 0.44, 0.5)
+      const chosen = hash % variants.length
+      variants.forEach((variant, i) => (variant.visible = i === chosen))
+      props.visible = true
+    },
+    show(state, agent = null) {
       look = LOOK[state] ?? LOOK.empty
-      signal.visible = state === 'working'
+      const key = agent ? `${agent.key}|${agent.title}|${agent.state}` : ''
+      if (key !== screenKey) {
+        screenKey = key
+        drawDeskScreen(screenCanvas, agent)
+        screenTexture.needsUpdate = true
+      }
+      signal.visible = Boolean(look.signal)
+      signalMaterial.color.setHex(look.signal)
+      signalMaterial.emissive.setHex(look.signal)
+      signalMaterial.emissiveIntensity = look.signal ? 1.6 : 0
+      note.visible = Boolean(look.note)
+      noteMaterial.color.setHex(look.note || 0xffffff)
+      noteMaterial.opacity = look.note ? 0.92 : 0
       screenMaterial.emissive.setHex(look.tint)
       screenMaterial.emissiveIntensity = look.screen
       spill.opacity = look.spill
@@ -998,6 +1384,7 @@ function buildDesk(scene, kit, desk, at, index) {
       const k = 0.55 + 0.45 * Math.sin(now / 420)
       pool.opacity = 0.7 * k
       bulb.emissiveIntensity = 14 * k
+      noteMaterial.opacity = 0.55 + 0.4 * k
     },
   }
   place.show('empty')

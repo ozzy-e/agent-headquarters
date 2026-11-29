@@ -5,6 +5,7 @@ import { DEFAULT_HUB, HUBS, hubById } from './hubs.js'
 import { createTag, tagText } from './tags.js'
 
 const STATE_TEXT = { working: 'Working', waiting: 'Needs you', blocked: 'Blocked, needs you', done: 'Done' }
+const TAGS_HINT = { all: 'Every agent on the floor.', active: 'Working and waiting agents only.', off: 'No name tags on the floor.' }
 const ORDER = { waiting: 0, blocked: 0, working: 1, done: 2 }
 
 const $ = (id) => document.getElementById(id)
@@ -12,6 +13,11 @@ let agents = []
 let selected = null
 let office = null
 let tab = null // 'agents' | 'settings' | null: which panel of the control bar is open
+let currentWing = null
+let rosterQuery = ''
+let rosterState = 'all'
+let activity = []
+let activityId = 0
 
 // Settings live in localStorage when the panel may use it, else for this session only.
 const SETTINGS_KEY = 'hq.settings'
@@ -20,6 +26,7 @@ const CHOICES = {
   tagLabel: ['agent', 'task', 'project'],
   breaks: ['desk', 'relax', 'mingle'],
   camera: ['auto', 'isometric', 'overhead'],
+  lighting: ['auto', 'golden', 'overcast', 'night'],
   ceoAvatar: ['man', 'woman'],
 }
 const settings = {
@@ -28,13 +35,16 @@ const settings = {
   tagLabel: 'agent',
   breaks: 'relax',
   camera: 'auto',
+  lighting: 'auto',
   ceoAvatar: 'man',
   city: true,
   saver: false,
   daylight: false,
   tree: false,
+  weather: true,
+  ticker: true,
 }
-const SWITCHES = ['city', 'saver', 'daylight', 'tree']
+const SWITCHES = ['city', 'saver', 'daylight', 'tree', 'weather', 'ticker']
 const saveSettings = () => {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
@@ -58,7 +68,10 @@ const setText = (el, text) => {
   if (el.textContent !== text) el.textContent = text
 }
 const rows = new Map() // agent key -> { el, set(agent) }
-const emptyRoster = Object.assign(document.createElement('div'), { className: 'empty', textContent: 'No agents running. The desks are ready.' })
+const rosterList = $('roster-list')
+const rosterSummary = $('roster-summary-text')
+const rosterClear = $('roster-clear')
+const emptyRoster = Object.assign(document.createElement('div'), { className: 'empty' })
 const makeRow = (key) => {
   const el = document.createElement('button')
   el.type = 'button'
@@ -72,39 +85,97 @@ const makeRow = (key) => {
       dot.className = `dot ${agent.state}`
       status.className = `row-status ${agent.state}`
       setText(name, agent.title)
-      setText(status, agent.state === 'blocked' ? 'Blocked' : STATE_TEXT[agent.state])
+      const wait = needsYou(agent.state) ? ` · ${sinceShort(agent.since)}` : ''
+      setText(status, (agent.state === 'blocked' ? 'Blocked' : STATE_TEXT[agent.state]) + wait)
       setText(sub, [agent.label, agent.workspace].filter(Boolean).join(' · '))
       const number = office?.deskOf(key)
       setText(desk, number ? `Desk ${number}` : 'No desk')
     },
   }
 }
+const sinceShort = (at) => {
+  const minutes = Math.floor((Date.now() - at) / 60000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
+const needsYou = (state) => state === 'waiting' || state === 'blocked'
+const STATE_FILTER = {
+  all: () => true,
+  needs: needsYou,
+  working: (state) => state === 'working',
+  done: (state) => state === 'done',
+}
+// Search, state and wing narrow the roster; only the rows that pass are in the list, so arrow
+// keys move between visible rows alone.
+const visibleAgents = (sorted) => {
+  const query = rosterQuery.trim().toLowerCase()
+  return sorted.filter(
+    (a) =>
+      STATE_FILTER[rosterState](a.state) &&
+      (!currentWing || a.workspace === currentWing) &&
+      (!query || [a.title, a.label, a.workspace, a.branch].some((text) => text?.toLowerCase().includes(query))),
+  )
+}
+// The workspaces in the wing picker, rebuilt only when the set changes so an open picker stays put.
+const wingPicker = $('roster-wing')
+let wingsShown = ''
+const renderWings = () => {
+  const wings = [...new Set(agents.map((a) => a.workspace).filter(Boolean))]
+  if (currentWing && !wings.includes(currentWing)) wings.push(currentWing)
+  wings.sort((a, b) => a.localeCompare(b))
+  const shown = wings.join('\n')
+  if (shown !== wingsShown) {
+    wingsShown = shown
+    wingPicker.replaceChildren(new Option('All wings', ''), ...wings.map((wing) => new Option(wing, wing)))
+  }
+  wingPicker.value = currentWing ?? ''
+}
 const renderRoster = (sorted) => {
-  const roster = $('roster')
+  renderWings()
   const live = new Set(sorted.map((a) => a.key))
   for (const [key, row] of rows) {
     if (live.has(key)) continue
     row.el.remove()
     rows.delete(key)
   }
-  if (!sorted.length) return roster.replaceChildren(emptyRoster)
+  const shown = visibleAgents(sorted)
+  setText(rosterSummary, `${shown.length} of ${sorted.length} agents`)
+  rosterClear.hidden = !rosterQuery && !currentWing && rosterState === 'all'
+  if (!shown.length) {
+    emptyRoster.textContent = sorted.length ? 'No agents match these filters.' : 'No agents running. The desks are ready.'
+    return rosterList.replaceChildren(emptyRoster)
+  }
   emptyRoster.remove()
+  const order = [...shown]
   // Moving a focused row out and back in blurs it; put the focus back where it was.
-  const focused = roster.contains(document.activeElement) ? document.activeElement : null
-  let at = roster.firstChild
-  for (const agent of sorted) {
-    let row = rows.get(agent.key)
-    if (!row) rows.set(agent.key, (row = makeRow(agent.key)))
-    row.set(agent)
-    if (row.el === at) at = at.nextSibling
-    else roster.insertBefore(row.el, at)
+  const focused = rosterList.contains(document.activeElement) ? document.activeElement : null
+  let at = rosterList.firstChild
+  for (const item of order) {
+    let el = item
+    if (!(item instanceof Element)) {
+      let row = rows.get(item.key)
+      if (!row) rows.set(item.key, (row = makeRow(item.key)))
+      row.set(item)
+      el = row.el
+    }
+    if (el === at) at = at.nextSibling
+    else rosterList.insertBefore(el, at)
+  }
+  // Whatever is left after the last visible row is filtered out or an unused heading.
+  while (at) {
+    const next = at.nextSibling
+    at.remove()
+    at = next
   }
   if (focused && document.activeElement !== focused && focused.isConnected) focused.focus({ preventScroll: true })
 }
 
 const detail = $('detail')
-detail.innerHTML = `<button type="button" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div>`
-detail.querySelector('button').onclick = () => choose(null)
+detail.innerHTML = `<button type="button" class="close" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div><button type="button" class="back">Back to floor</button>`
+detail.querySelector('.close').onclick = () => choose(null)
+detail.querySelector('.back').onclick = () => choose(null)
 const renderDetail = () => {
   if (selected === 'you') {
     const [where, status] = detail.querySelectorAll('.meta')
@@ -127,31 +198,34 @@ const renderDetail = () => {
 
 // "N need you" is a button: each press selects the next agent that needs you, longest waiting
 // first, so a glance at the bar and a click find who is stuck.
+const tally = () => {
+  const count = (test) => agents.filter((a) => test(a.state)).length
+  return { working: count(STATE_FILTER.working), needs: count(needsYou), done: count(STATE_FILTER.done) }
+}
 const nextNeedingYou = () => {
-  const needing = agents.filter((a) => a.state === 'waiting' || a.state === 'blocked').sort((a, b) => a.since - b.since)
+  const needing = agents.filter((a) => needsYou(a.state)).sort((a, b) => a.since - b.since)
   const at = needing.findIndex((a) => a.key === selected)
   return needing[(at + 1) % needing.length]
 }
 $('counts').addEventListener('click', (e) => {
   if (!e.target.closest('.needs-count')) return
   const agent = nextNeedingYou()
-  if (agent) choose(agent.key)
+  if (agent) choose(agent.key, true)
 })
 let countsHtml = ''
 const render = () => {
-  const count = (states) => agents.filter((a) => states.includes(a.state)).length
-  const needs = count(['waiting', 'blocked'])
+  const { working, needs, done } = tally()
   const html =
-    `<span class="working-count"><i class="dot working" aria-hidden="true"></i>${count(['working'])} working</span>` +
-    (needs ? `<button type="button" class="needs-count" title="Show the next agent that needs you"><i class="dot waiting" aria-hidden="true"></i>${needs} need you</button>` : '') +
-    `<span><i class="dot" aria-hidden="true"></i>${count(['done'])} done</span>`
+    `<span class="working-count"><i class="dot working" aria-hidden="true"></i>${working} working</span>` +
+    (needs ? `<button type="button" class="needs-count" title="Show the next agent that needs you"><i class="dot waiting" aria-hidden="true"></i>${needs} need${needs === 1 ? 's' : ''} you</button>` : '') +
+    `<span><i class="dot" aria-hidden="true"></i>${done} done</span>`
   if (html !== countsHtml) {
     const refocus = document.activeElement?.classList.contains('needs-count')
     $('counts').innerHTML = countsHtml = html
     if (refocus) $('counts').querySelector('.needs-count')?.focus()
   }
 
-  for (const [name, id] of [['agents', 'tab-agents'], ['settings', 'tab-settings']]) $(id).setAttribute('aria-expanded', String(tab === name))
+  for (const name of ['agents', 'settings']) $(`tab-${name}`).setAttribute('aria-expanded', String(tab === name))
   $('roster').hidden = tab !== 'agents'
   $('settings').hidden = tab !== 'settings'
   if (tab === 'agents') renderRoster([...agents].sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.since - a.since))
@@ -166,9 +240,9 @@ const since = (at) => {
   return hours < 24 ? `for ${hours} h` : `for ${Math.floor(hours / 24)} d`
 }
 
-const choose = (key) => {
+const choose = (key, cinematic = false) => {
   selected = key
-  office?.select(key)
+  office?.select(key, cinematic)
   // Keep the floor visible behind the detail card.
   if (key) tab = null
   render()
@@ -181,14 +255,107 @@ const openTab = (name) => {
 $('tab-agents').onclick = () => openTab('agents')
 $('tab-settings').onclick = () => openTab('settings')
 // Arrow keys, Home and End move between roster rows; Enter or Space selects, as for any button.
+// Down from the search field steps into the list.
+const rosterSearch = $('roster-search')
 $('roster').addEventListener('keydown', (e) => {
-  const list = [...$('roster').querySelectorAll('.row')]
+  const list = [...rosterList.querySelectorAll('.row')]
+  if (e.target === rosterSearch && e.key === 'ArrowDown' && list.length) {
+    e.preventDefault()
+    return list[0].focus()
+  }
   const at = list.indexOf(document.activeElement)
   const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[e.key]
   if (at < 0 || to === undefined) return
   e.preventDefault()
   list[Math.max(0, Math.min(list.length - 1, to))].focus()
 })
+rosterSearch.addEventListener('input', () => {
+  rosterQuery = rosterSearch.value
+  render()
+})
+$('roster-state').addEventListener('change', (e) => {
+  rosterState = e.target.value
+  render()
+})
+// A wing narrows the roster and highlights that workspace in the office.
+wingPicker.addEventListener('change', () => {
+  currentWing = wingPicker.value || null
+  applyOptions()
+  render()
+})
+rosterClear.onclick = () => {
+  rosterQuery = ''
+  rosterState = 'all'
+  currentWing = null
+  rosterSearch.value = ''
+  for (const radio of document.querySelectorAll('input[name="rosterState"]')) radio.checked = radio.value === 'all'
+  wingPicker.value = ''
+  applyOptions()
+  render()
+  rosterSearch.focus()
+}
+
+
+// The activity ticker: the last few changes worth a glance, worked out by comparing each roster
+// with the one before. The first roster is the starting point, not news.
+const TICKER_SIZE = 3
+const ticker = $('ticker')
+const ticks = new Map() // activity id -> element
+const noteActivity = (next) => {
+  const before = new Map(agents.map((a) => [a.key, a.state]))
+  const at = Date.now()
+  for (const agent of next) {
+    const was = before.get(agent.key)
+    let what = null
+    if (was === undefined) what = 'joined'
+    else if (needsYou(agent.state) && !needsYou(was)) what = agent.state === 'blocked' ? 'is blocked' : 'needs you'
+    else if (agent.state === 'done' && was !== 'done') what = 'finished'
+    if (what) activity.unshift({ id: ++activityId, key: agent.key, title: agent.title, what, state: agent.state, at })
+  }
+  activity = activity.slice(0, TICKER_SIZE)
+}
+const renderTicker = () => {
+  ticker.hidden = !settings.ticker || !activity.length
+  if (ticker.hidden) return
+  const live = new Set(activity.map((item) => item.id))
+  for (const id of ticks.keys()) if (!live.has(id)) ticks.delete(id)
+  const focused = ticker.contains(document.activeElement) ? document.activeElement : null
+  ticker.replaceChildren(
+    ...activity.map((item) => {
+      let li = ticks.get(item.id)
+      if (!li) {
+        li = document.createElement('li')
+        li.innerHTML = `<button type="button"><i aria-hidden="true"></i><span class="who"></span><span class="what"></span><time></time></button>`
+        const [dot, who, what, time] = li.firstChild.children
+        dot.className = `dot ${item.state}`
+        who.textContent = item.title
+        what.textContent = item.what
+        time.dateTime = new Date(item.at).toISOString()
+        time.textContent = new Date(item.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+        li.firstChild.title = `Show ${item.title}`
+        li.firstChild.onclick = () => agents.some((a) => a.key === item.key) && choose(item.key)
+        ticks.set(item.id, li)
+      }
+      return li
+    }),
+  )
+  if (focused?.isConnected) focused.focus({ preventScroll: true })
+}
+
+const inspect = $('inspect')
+const showInspect = (info) => {
+  if (!info || tab) {
+    inspect.hidden = true
+    return
+  }
+  const meta = [info.label, info.workspace, info.branch].filter(Boolean).join(' · ')
+  inspect.innerHTML = `<b></b><span></span>`
+  inspect.querySelector('b').textContent = info.key ? (info.title || info.label) : `Desk ${info.desk} · empty`
+  inspect.querySelector('span').textContent = [meta || info.state, info.desk ? `Desk ${info.desk}` : ''].filter(Boolean).join(' · ')
+  inspect.hidden = false
+  inspect.style.left = `${Math.max(8, Math.min(info.x + 14, innerWidth - 240))}px`
+  inspect.style.top = `${Math.max(8, Math.min(info.y + 14, innerHeight - 70))}px`
+}
 
 const form = $('settings')
 const hubPicker = $('hubs')
@@ -212,8 +379,8 @@ const showHub = (hub) => {
 }
 showHub(activeHub)
 
-const switchHub = async (hub) => {
-  if (hub.id === activeHub.id) return
+const switchHub = async (hub, force = false) => {
+  if (hub.id === activeHub.id && !force) return
   hubPicker.disabled = true
   hubDetails.textContent = `Moving to ${hub.shortName}…`
   try {
@@ -222,6 +389,7 @@ const switchHub = async (hub) => {
     settings.hub = hub.id
     $('office-location').textContent = hub.shortName
     saveSettings()
+    render()
   } catch (error) {
     console.error('[hq] hub switch failed', error)
   } finally {
@@ -246,7 +414,8 @@ const BREAKS_HINT = {
   mingle: 'Finished agents hop between hangouts and seek each other out.',
 }
 const applyOptions = () => {
-  const { camera, city, tags, tagLabel, breaks, saver, daylight, tree, ceoAvatar } = settings
+  const { hub, ...options } = settings // the hub goes through setHub
+  const { city, saver, tagLabel, breaks } = options
   $('backdrop').classList.toggle('skyline-off', !city)
   document.body.classList.toggle('saver', saver)
   for (const { agent, tag } of PREVIEW) {
@@ -254,7 +423,9 @@ const applyOptions = () => {
     tag.set({ ...agent, main, sub })
   }
   $('breaks-hint').textContent = BREAKS_HINT[breaks]
-  office?.setOptions({ camera, city, tags, tagLabel, breaks, saver, daylight, tree, ceoAvatar })
+  $('tags-hint').textContent = TAGS_HINT[options.tags]
+  renderTicker()
+  office?.setOptions({ ...options, wing: currentWing })
 }
 
 const { elements } = form
@@ -267,6 +438,7 @@ form.addEventListener('change', (event) => {
   for (const key of SWITCHES) settings[key] = elements[key].checked
   saveSettings()
   applyOptions()
+  render()
 })
 
 addEventListener('keydown', (e) => {
@@ -282,8 +454,10 @@ setInterval(() => selected && renderDetail(), 30000)
 // The office places everyone on its first sync, so it must not sync before the roster loads.
 let loaded = false
 watchAgents((next) => {
+  if (loaded) noteActivity(next)
   agents = next
   loaded = true
+  renderTicker()
   if (selected && selected !== 'you' && !agents.some((a) => a.key === selected)) choose(null)
   office?.setAgents(agents)
   render()
@@ -291,10 +465,10 @@ watchAgents((next) => {
 render()
 
 try {
-  office = await createOffice($('office'), { onPick: choose })
+  office = await createOffice($('office'), { onPick: choose, onHover: showInspect })
   applyOptions()
   if (loaded) office.setAgents(agents)
-  await switchHub(hubById(settings.hub))
+  await switchHub(hubById(settings.hub), true)
   hubPicker.disabled = false
   $('status').remove()
   render()
@@ -302,6 +476,7 @@ try {
   // The roster, counts and settings keep working without the 3D scene.
   $('status').textContent = `The office could not open: ${error?.message ?? error}. The Agents tab still lists your team.`
   console.error('[hq]', error)
+  render()
   // Say why, in the browser's words, so a report carries the cause.
   graphicsReport().then((report) => {
     console.warn(`[hq] graphics report\n${report}`)

@@ -11,10 +11,12 @@
 // Only states that ask something of you get a word; working agents get typing dots, and finished
 // agents just their name.
 const STATUS = { waiting: 'Needs you', blocked: 'Blocked' }
+const MARKS = { waiting: '!', blocked: '×', done: '✓' }
 
 // A steady colour per agent kind, so the same tool reads the same everywhere.
 const HUES = { claude: 18, codex: 190, gemini: 215, omp: 265, opencode: 155, opencode2: 155, cursor: 235, copilot: 290, droid: 125, grok: 0, kimi: 330, you: 42 }
 const hueOf = (kind) => HUES[kind] ?? [...kind].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
+const projectHueOf = (workspace) => [...(workspace || '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 23)
 
 // What the pill says for an agent: the agent and its project, its task and the agent, or its
 // project and the agent.
@@ -40,20 +42,26 @@ export function createTag() {
   line.append(main, sub)
   text.append(line, title)
   const status = span('tag-status')
+  const mark = document.createElement('i')
+  mark.className = 'tag-mark'
   const dots = span('tag-dots')
   dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'))
   const word = document.createElement('b')
-  status.append(dots, word)
-  el.append(avatar, text, status, span('tag-stem'))
+  status.append(mark, dots, word)
+  el.append(span('tag-project'), avatar, text, status, span('tag-stem'))
 
   let last = {}
   const set = (view) => {
     const changed = (key) => view[key] !== last[key]
     if (changed('ceo')) el.classList.toggle('ceo', Boolean(view.ceo))
-    if (changed('state')) el.dataset.state = view.state
-    if (changed('kind') || changed('label')) {
+    if (changed('state')) {
+      el.dataset.state = view.state
+      mark.textContent = MARKS[view.state] ?? ''
+    }
+    if (changed('workspace') || changed('kind') || changed('label')) {
       avatar.textContent = (view.label || view.kind || '?').trim().charAt(0).toUpperCase()
       el.style.setProperty('--hue', hueOf(view.kind ?? ''))
+      el.style.setProperty('--project-hue', projectHueOf(view.workspace ?? view.label ?? ''))
     }
     if (changed('main')) main.textContent = view.main
     if (changed('sub')) sub.textContent = view.sub
