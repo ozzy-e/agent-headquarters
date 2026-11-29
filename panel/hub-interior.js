@@ -29,6 +29,23 @@ const HUBS = {
   'silicon-slopes': { title: 'PRODUCT WORKSHOP', subtitle: 'SPRINT PLANNING / CUSTOMER SUCCESS', wall: 0xd3dad4, floor: 0xc5b498, casework: 0x789187, worktop: 0xdac49d, accent: 0x3e7571, mark: 0xcf7852, base: 0x767873, finish: 'wood', facade: 'panel', furnish: siliconSlopes },
 }
 
+// [executive backdrop, desk, plaque], [meeting table, width, depth, seats per side, board],
+// [lounge seating, coffee table]. Keep each hub's furniture inside its existing circulation bay.
+const ROOM_DESIGNS = {
+  'bay-area': { office: ['pinboard', 'sled', 'FOUNDER LAB'], meeting: ['split', 2.95, 1.14, 2, 'PROTOTYPE REVIEW'], lounge: ['pair', 'low-block'] },
+  seattle: { office: ['slats', 'round', 'NORTHWEST HQ'], meeting: ['boat', 3.2, 1.18, 3, 'OPERATIONS SYNC'], lounge: ['sectional', 'oval'] },
+  austin: { office: ['pegboard', 'truss', 'SHOP OFFICE'], meeting: ['truss', 3.14, 1.06, 3, 'BUILD REVIEW'], lounge: ['booth', 'workbench'] },
+  boston: { office: ['grid', 'pedestal', 'LAB DIRECTOR'], meeting: ['round', 1.90, 1.90, 2, 'CALIBRATION CIRCLE'], lounge: ['chairs', 'round'] },
+  dc: { office: ['panels', 'plinth', 'DIRECTORATE'], meeting: ['wing', 3.05, 1.22, 3, 'BRIEFING QUEUE'], lounge: ['pair', 'oval'] },
+  'los-angeles': { office: ['acoustic', 'round', 'PRODUCER SUITE'], meeting: ['oval', 3.2, 1.30, 3, 'SCREENING NOTES'], lounge: ['sectional', 'round'] },
+  'research-triangle': { office: ['garden', 'sled', 'RESEARCH LEAD'], meeting: ['petal', 2.9, 1.25, 2, 'GROWTH REVIEW'], lounge: ['chairs', 'oval'] },
+  'denver-boulder': { office: ['ribs', 'truss', 'FLIGHT DIRECTOR'], meeting: ['runway', 3.34, 0.9, 3, 'FLIGHT READINESS'], lounge: ['booth', 'low-block'] },
+  'dallas-fort-worth': { office: ['rack', 'pedestal', 'INTEGRATION LEAD'], meeting: ['console', 3.12, 1.02, 3, 'INTEGRATION SYNC'], lounge: ['pair', 'workbench'] },
+  atlanta: { office: ['gallery', 'plinth', 'DESIGN DIRECTOR'], meeting: ['capsule', 2.98, 1.18, 2, 'PRODUCT CRITIQUE'], lounge: ['sectional', 'low-block'] },
+  'silicon-slopes': { office: ['workshop', 'sled', 'PRODUCT HQ'], meeting: ['pods', 2.86, 1.24, 2, 'SPRINT PLANNING'], lounge: ['booth', 'oval'] },
+}
+const LOFT_OFFICE = ['brick', 'plinth', 'THE LOFT OFFICE']
+
 // [number of bays, opening width, sill height, head height], in metres. Keep the
 // windows in this plan so the wall openings and city panorama can't drift apart.
 const GLAZING = {
@@ -51,7 +68,7 @@ function glazing(id, { back, front }) {
   return { centres: Array.from({ length: count }, (_, i) => back + (i + 0.5) * spacing), width, sill, head }
 }
 
-// Unit primitives are instanced by shape, finish and shadow behavior. The artwork and glass are
+// Unit primitives are instanced by shape, finish and shadow behavior. The artwork is
 // the only individual surfaces; shared chair meshes keep the glTF kit's geometry but use this
 // kit's own copies of its materials (`own`), which the kit disposes.
 function createKit(group, hub) {
@@ -61,7 +78,6 @@ function createKit(group, hub) {
   const textures = []
   const obstacles = []
   const surfaces = new Set()
-  let glassMaterial = null
   const owned = new Map() // shared material -> this kit's copy
   const own = (material) => {
     if (!owned.has(material)) {
@@ -120,7 +136,11 @@ function createKit(group, hub) {
     }
     return shapes.get(shape)
   }
+  let reservingExecutiveBay = false
+  const inExecutiveBay = (x, z) => reservingExecutiveBay && x >= 4.55 && x <= 7.55 && z <= -4.4
+
   function queue(shape, slot, color, cast) {
+    if (inExecutiveBay(position.x, position.z)) return
     const key = `${shape}:${slot}:${cast}`
     if (!batches.has(key)) batches.set(key, { shape, slot, cast, matrices: [], colors: [] })
     const batch = batches.get(key)
@@ -164,16 +184,8 @@ function createKit(group, hub) {
     group.add(mesh)
     surfaces.add(mat)
   }
-  function glass(x, y, z, w, h, yaw) {
-    if (y - h / 2 <= 1.48 && y + h / 2 >= 0.24) {
-      const dx = Math.abs(Math.cos(yaw)) * w / 2 + 0.025
-      const dz = Math.abs(Math.sin(yaw)) * w / 2 + 0.025
-      obstacles.push([x - dx, z - dz, x + dx, z + dz])
-    }
-    glassMaterial ??= new THREE.MeshStandardMaterial({ color: 0xc7e6e6, roughness: 0.32, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })
-    surface(glassMaterial, x, y, z, w, h, yaw)
-  }
   function board(x, y, z, w, h, { yaw = 0, kind = 'cards', title = hub.title, subtitle = hub.subtitle, screen = false } = {}) {
+    if (inExecutiveBay(x, z)) return
     const map = graphic(hub, kind, title, subtitle, screen)
     map.anisotropy = 8 // wall graphics are seen at a grazing angle; the renderer clamps to the device
     textures.push(map)
@@ -181,7 +193,11 @@ function createKit(group, hub) {
     surface(new THREE.MeshStandardMaterial({ map, roughness: screen ? 0.4 : 0.78, emissive: screen ? 0x303b40 : 0, emissiveMap: screen ? map : null }), x + Math.sin(yaw) * 0.023, y, z + Math.cos(yaw) * 0.023, w, h, yaw)
   }
   return {
-    hub, box, cyl, part, rod, glass, board, own, obstacles,
+    hub, box, cyl, part, rod, board, own, obstacles,
+    furnishAroundExecutiveBay(build) {
+      reservingExecutiveBay = true
+      try { return build() } finally { reservingExecutiveBay = false }
+    },
     finish() {
       for (const { shape, slot, cast, matrices, colors } of batches.values()) {
         const mesh = new THREE.InstancedMesh(geometry(shape), material(slot), matrices.length)
@@ -505,26 +521,54 @@ function table({ cyl }, x, z, size, h = 0.67) {
 }
 
 function divider(k, x, z, d, h, style) {
-  const { box, glass } = k
+  const { box } = k
   for (const dz of [-d / 2, d / 2]) box('dark', x, 0, z + dz, 0.11, h, 0.08)
   if (style === 'slats') {
     for (const y of [0.089, h - 0.065]) box('steel', x, y, z, 0.10, 0.035, d)
     for (let i = 0; i < Math.ceil(d / 0.175); i++) box('timber', x, 0.11, z - d / 2 + 0.09 + i * 0.165, 0.13, h - 0.15, 0.058)
-  } else if (style === 'glass') {
-    for (const y of [0.094, h - 0.055]) box('steel', x, y, z, 0.071, 0.055, d)
-    box('steel', x, 0.11, z, 0.049, h - 0.15, 0.046)
-    glass(x, (h + 0.094) / 2, z, d - 0.07, h - 0.19, QUARTER_TURN)
   } else {
     box('accent', x, 0.084, z, 0.115, h - 0.14, d)
     for (let i = 1; i < Math.ceil(d / 0.42); i++) box('casework', x, 0.092, z - d / 2 + i * 0.42, 0.12, h - 0.15, 0.021)
   }
 }
 
-function meeting(k, layout, chair, style) {
-  const { box, board } = k
-  const { table: mt, seats } = layout.fishbowl
-  mat(k, 0.18, -6.11, 3.7, 3.02, style === 'secure' ? 0x485667 : k.hub.casework)
-  bench(k, mt.x, mt.z, mt.w, mt.d, DESKTOP, style === 'glass' ? 'white' : 'timber')
+function meeting(k, layout, chair, [shape, w, d, perSide, title]) {
+  const { box, board, part } = k
+  const { x, z } = layout.fishbowl.table
+  mat(k, x, z, shape === 'round' ? 3.3 : w + 0.50, 3.02, k.hub.casework)
+  const top = (slot, px, pz, width, depth, yaw = 0, lift = 0) =>
+    box(slot, px, DESKTOP - 0.06 + lift, pz, width, 0.06, depth, yaw)
+  const round = (slot, px, width, depth, lift = 0) =>
+    part('cyl', slot, px, DESKTOP - 0.06 + lift, z, width, 0.06, depth)
+  if (shape === 'round' || shape === 'oval') {
+    round('timber', x, w, d)
+  } else if (shape === 'split' || shape === 'pods' || shape === 'petal') {
+    for (const dx of [-w / 4, w / 4]) {
+      if (shape === 'split') top('white', x + dx, z, w / 2 - 0.10, d)
+      else round('timber', x + dx, w / 2 + (shape === 'petal' ? 0.24 : -0.04), d, shape === 'petal' && dx > 0 ? 0.004 : 0)
+    }
+  } else if (shape === 'capsule' || shape === 'runway') {
+    top('timber', x, z, w - d, d)
+    for (const dx of [-(w - d) / 2, (w - d) / 2]) round('timber', x + dx, d, d, 0.004)
+    if (shape === 'runway') box('mark', x, DESKTOP + 0.004, z, w - 0.32, 0.006, 0.075)
+  } else if (shape === 'boat' || shape === 'wing') {
+    top('timber', x, z, w - 0.47, d - 0.10)
+    for (const side of [-1, 1]) {
+      top('timber', x + side * (w / 2 - 0.42), z - (shape === 'wing' ? 0.15 : 0), 0.83, d * 0.73, side * 0.18, 0.004)
+    }
+  } else {
+    top('timber', x, z, w, d)
+    if (shape === 'console') box('steel', x, DESKTOP, z, w - 0.27, 0.033, 0.17)
+  }
+  for (const dx of shape === 'round' ? [0] : [-w * 0.28, w * 0.28]) {
+    if (shape === 'truss' || shape === 'runway') {
+      for (const side of [-1, 1]) {
+        k.rod('steel', x + dx, 0.67, z + side * 0.12, x + dx, 0.05, z + side * 0.36, 0.055)
+      }
+    } else {
+      box(shape === 'console' ? 'casework' : 'dark', x + dx, 0, z, shape === 'round' ? 0.38 : 0.20, DESKTOP - 0.06, d * 0.56)
+    }
+  }
   const addSeat = (x, z, yaw) => {
     // Shares the office chair's geometry but takes this kit's copies of its materials: disposing
     // those with the interior is what frees the renderer's per-object state for these chairs.
@@ -540,20 +584,23 @@ function meeting(k, layout, chair, style) {
     return seat
   }
   const chairs = []
-  for (const x of seats) {
-    chairs.push(addSeat(x, mt.z + mt.d / 2 + 0.45, Math.PI))
-    chairs.push(addSeat(x, mt.z - mt.d / 2 - 0.45, 0))
-  }
-
-  if (style === 'secure') {
-    board(-0.75, 1.81, -7.95, 1.55, 0.96, { kind: 'network', screen: true })
-    board(1.03, 1.81, -7.95, 1.55, 0.96, { kind: 'charts', title: 'BRIEFING QUEUE', subtitle: 'SESSION OVERVIEW', screen: true })
+  if (shape === 'round') {
+    const r = w / 2 + 0.39
+    for (let i = 0; i < 4; i++) {
+      const yaw = (i + 0.5) * QUARTER_TURN
+      chairs.push(addSeat(x - Math.sin(yaw) * r, z - Math.cos(yaw) * r, yaw))
+    }
   } else {
-    board(mt.x, 1.87, -7.95, 2.42, 1.13, { title: style === 'slats' ? 'TEAM WORKSHOP' : 'PROJECT REVIEW', subtitle: 'DECISIONS / NEXT STEPS' })
+    for (let i = 0; i < perSide; i++) {
+      const dx = ((i + 0.5) / perSide - 0.5) * (w - 0.23)
+      chairs.push(addSeat(x + dx, z + d / 2 + 0.39, Math.PI))
+      chairs.push(addSeat(x + dx, z - d / 2 - 0.39, 0))
+    }
   }
-  book(k, -0.7, DESKTOP, -6.37, 0.27, 0.20, -0.12)
-  mug(k, 1.12, DESKTOP, -6.16, k.hub.mark)
-  box('steel', mt.x, DESKTOP, mt.z, 0.41, 0.026, 0.115)
+  const screen = shape === 'wing' || shape === 'oval' || shape === 'console'
+  board(x, 1.86, -7.95, 2.34, 1.04, { title, subtitle: k.hub.subtitle, screen, kind: screen ? 'network' : 'cards' })
+  book(k, x - w * 0.17, DESKTOP, z + d * 0.24, 0.24, 0.17, -0.12)
+  mug(k, x + w * 0.19, DESKTOP, z + d * 0.22, k.hub.mark)
   return chairs
 }
 
@@ -724,13 +771,11 @@ function boston(k) {
   bench(k, 6.02, -6.22, 1.99, 1.03, 0.89, 'white')
   robot(k, 5.63, 0.89, -6.22, 1, 0.98)
   robot(k, 6.50, 0.89, -6.22, -1, 0.77)
-  divider(k, 7.07, -6.13, 2.41, 1.75, 'glass')
   backDisplay(k, 'scope', true)
   cabinets(k, 8.90, -5.53, 1.35, 0.76, 1.03, 3, 'white')
   toolbox(k, 8.91, 1.03, -5.49, 0.85, 0xaf5a46)
 
   mat(k, 5.96, -1.55, 2.32, 2.42, 0xc2d3d3)
-  divider(k, 7.035, -1.64, 2.55, 1.48, 'glass')
   cabinets(k, 6.03, -1.49, 1.97, 0.75, 0.90, 3, 'white')
   robot(k, 6.38, 0.90, -1.52, -1, 0.86)
   instrument(k, 5.50, 0.90, -1.54)
@@ -944,9 +989,88 @@ function siliconSlopes(k) {
   board(6.96, 1.41, -1.365, 1.62, 0.91, { yaw: -QUARTER_TURN, kind: 'cards', title: 'SPRINT BOARD', subtitle: 'READY / IN PROGRESS / DONE' })
 }
 
-const MEETING_STYLE = {
-  'bay-area': 'glass', boston: 'glass', dc: 'secure', seattle: 'acoustic', 'los-angeles': 'acoustic',
-  'research-triangle': 'slats', atlanta: 'slats', 'silicon-slopes': 'slats',
+// The rear wall and rug define the executive bay without enclosing it.
+export const EXECUTIVE_DESK = { x: 6.05, z: -6.42, yaw: -QUARTER_TURN }
+
+function executiveOffice(k, [backdrop, desk, title]) {
+  const { x, z } = EXECUTIVE_DESK
+  const { box, board, hub } = k
+  const walnut = hub.worktop
+  const jade = hub.accent
+  const brass = hub.mark
+  const west = 4.75, east = 7.35, back = -7.92, front = -4.64
+  const center = (west + east) / 2
+  const middle = (back + front) / 2
+  const depth = front - back
+  mat(k, center, middle, east - west - 0.08, depth - 0.08, brass)
+  box('fabric', center, 0.008, middle, east - west - 0.16, 0.015, depth - 0.16, 0, jade, false)
+  box('matte', center, 0, back, east - west, 2.28, 0.09, 0, jade)
+  // Distinct surface geometry, not just recoloring the loft's slatted wall.
+  if (backdrop === 'slats' || backdrop === 'ribs' || backdrop === 'acoustic') {
+    const n = backdrop === 'slats' ? 17 : backdrop === 'ribs' ? 7 : 11
+    for (let i = 0; i < n; i++) {
+      const h = backdrop === 'acoustic' ? 1.3 + (i % 4) * 0.21 : 2.08
+      box('matte', west + (i + 0.5) * (east - west) / n, 0.08, back + 0.064,
+        backdrop === 'ribs' ? 0.12 : 0.061, h, 0.046, 0, walnut)
+    }
+  } else if (backdrop === 'brick') {
+    for (let row = 0; row < 13; row++) for (let i = 0; i < 5; i++) {
+      const px = west + 0.27 + i * 0.48 + (row % 2 ? 0.12 : 0)
+      box('matte', px, 0.09 + row * 0.156, back + 0.063, 0.45, 0.138, 0.053, 0, (i + row) % 3 ? 0x83594a : 0x9b7162)
+    }
+  } else if (backdrop === 'rack' || backdrop === 'workshop') {
+    for (let i = 0; i < 9; i++) {
+      const width = backdrop === 'workshop' ? 1.5 + (i % 3) * 0.43 : 2.42 - (i % 2) * 0.1
+      box('matte', center, 0.14 + i * 0.225, back + 0.06, width, backdrop === 'rack' ? 0.09 : 0.045, 0.065, 0, walnut)
+    }
+  } else {
+    const nx = backdrop === 'grid' || backdrop === 'pegboard' ? 7 : backdrop === 'panels' ? 3 : backdrop === 'pinboard' ? 2 : 4
+    const ny = backdrop === 'pegboard' ? 8 : backdrop === 'grid' ? 5 : backdrop === 'gallery' ? 2 : 3
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const px = west + (i + 0.5) * (east - west) / nx
+      const py = 0.10 + j * (2.04 / ny)
+      if (backdrop === 'pegboard') k.cyl('enamel', px, py, back + 0.09, 0.067, 0.046, brass)
+      else box('matte', px, py, back + 0.068, (east - west) / nx - 0.047, 2.04 / ny - 0.043,
+        0.055, 0, (i + 2 * j) % 3 ? walnut : brass)
+    }
+    if (backdrop === 'garden') {
+      for (const px of [west + 0.26, east - 0.26]) plant(k, px, 0, back + 0.34, 0.72, brass)
+    }
+  }
+  board(center, 1.74, back + 0.129, 1.44, 0.46, {
+    title, subtitle: 'EXECUTIVE OFFICE', screen: true,
+  })
+  box('LED', center, 2.21, back + 0.13, 1.61, 0.025, 0.033, 0xffca89)
+
+  if (desk === 'round') k.part('cyl', 'matte', x, 0.69, z, 1.78, 0.06, 1.02, 0, walnut)
+  else box('matte', x, 0.69, z, 1.62, 0.06, 0.88, 0, walnut)
+  if (desk !== 'round') box('matte', x, 0.683, z + 0.445, 1.59, 0.025, 0.012, 0, brass)
+  for (const side of [-1, 1]) {
+    const px = x + side * 0.62
+    if (desk === 'sled' || desk === 'truss') {
+      for (const end of [-1, 1]) k.rod('steel', px, 0.02, z + end * 0.34, px + (desk === 'truss' ? -side * 0.16 : 0), 0.69, z + end * 0.27, 0.055)
+    } else if (desk === 'plinth') {
+      box('matte', px, 0.06, z + 0.14, 0.26, 0.63, 0.57, 0, jade)
+      box('matte', px, 0, z + 0.14, 0.29, 0.065, 0.60, 0, brass)
+    } else {
+      box('matte', px, 0, z + 0.07, desk === 'pedestal' ? 0.33 : 0.21, 0.69, desk === 'round' ? 0.29 : 0.51, 0, jade)
+    }
+  }
+  box('dark', x - 0.37, 0.75, z + 0.13, 0.37, 0.021, 0.24)
+  box('dark', x - 0.37, 0.768, z + 0.24, 0.37, 0.239, 0.025)
+  k.cyl('enamel', x + 0.58, 0.75, z + 0.23, 0.17, 0.026, brass)
+  k.cyl('enamel', x + 0.58, 0.776, z + 0.23, 0.025, 0.32, brass)
+  k.part('shade', 'enamel', x + 0.58, 1.095, z + 0.23, 0.23, 0.135, 0.23, 0, jade)
+  book(k, x + 0.25, 0.75, z + 0.06, 0.23, 0.17, -0.12, 'dark')
+  plant(k, 6.92, 0, -5.29, 0.75, brass)
+}
+
+export function buildLoftExecutiveOffice() {
+  const group = new THREE.Group()
+  const kit = createKit(group, { worktop: 0x55382b, accent: 0x20473f, mark: 0xc99a58 })
+  executiveOffice(kit, LOFT_OFFICE)
+  kit.finish()
+  return { group, dispose: kit.dispose }
 }
 
 export function buildHubInterior(hubId, layout, chair) {
@@ -972,11 +1096,13 @@ export function buildHubInterior(hubId, layout, chair) {
     book: (...args) => book(kit, ...args),
     stool: (...args) => stool(kit, ...args),
   }
-  const program = buildHubProgram(furniture, hubId)
+  const program = kit.furnishAroundExecutiveBay(() => buildHubProgram(furniture, hubId))
   desks(kit, layout.desk, program.desks)
-  const meetingChairs = meeting(kit, layout, chair, MEETING_STYLE[hubId])
-  hub.furnish(kit)
-  const spots = buildCommons(furniture, program.commons)
+  const design = ROOM_DESIGNS[hubId]
+  const meetingChairs = meeting(kit, layout, chair, design.meeting)
+  kit.furnishAroundExecutiveBay(() => hub.furnish(kit))
+  const spots = buildCommons(furniture, program.commons, design.lounge)
+  executiveOffice(kit, design.office)
   kit.finish()
   group.add(...meetingChairs)
   const nav = createHubNavigation(layout.room, kit.obstacles)

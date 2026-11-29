@@ -20,6 +20,7 @@ const CHOICES = {
   tagLabel: ['agent', 'task', 'project'],
   breaks: ['desk', 'relax', 'mingle'],
   camera: ['auto', 'isometric', 'overhead'],
+  ceoAvatar: ['man', 'woman'],
 }
 const settings = {
   hub: DEFAULT_HUB,
@@ -27,6 +28,7 @@ const settings = {
   tagLabel: 'agent',
   breaks: 'relax',
   camera: 'auto',
+  ceoAvatar: 'man',
   city: true,
   saver: false,
   daylight: false,
@@ -104,6 +106,15 @@ const detail = $('detail')
 detail.innerHTML = `<button type="button" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div>`
 detail.querySelector('button').onclick = () => choose(null)
 const renderDetail = () => {
+  if (selected === 'you') {
+    const [where, status] = detail.querySelectorAll('.meta')
+    setText(detail.querySelector('.title'), 'You')
+    setText(where, 'The CEO')
+    status.firstChild.className = 'dot done'
+    setText(status.lastChild, 'Keeping an eye on the office')
+    detail.classList.add('open')
+    return
+  }
   const agent = agents.find((a) => a.key === selected)
   detail.classList.toggle('open', !!agent)
   if (!agent) return
@@ -235,7 +246,7 @@ const BREAKS_HINT = {
   mingle: 'Finished agents hop between hangouts and seek each other out.',
 }
 const applyOptions = () => {
-  const { camera, city, tags, tagLabel, breaks, saver, daylight, tree } = settings
+  const { camera, city, tags, tagLabel, breaks, saver, daylight, tree, ceoAvatar } = settings
   $('backdrop').classList.toggle('skyline-off', !city)
   document.body.classList.toggle('saver', saver)
   for (const { agent, tag } of PREVIEW) {
@@ -243,7 +254,7 @@ const applyOptions = () => {
     tag.set({ ...agent, main, sub })
   }
   $('breaks-hint').textContent = BREAKS_HINT[breaks]
-  office?.setOptions({ camera, city, tags, tagLabel, breaks, saver, daylight, tree })
+  office?.setOptions({ camera, city, tags, tagLabel, breaks, saver, daylight, tree, ceoAvatar })
 }
 
 const { elements } = form
@@ -273,7 +284,7 @@ let loaded = false
 watchAgents((next) => {
   agents = next
   loaded = true
-  if (selected && !agents.some((a) => a.key === selected)) choose(null)
+  if (selected && selected !== 'you' && !agents.some((a) => a.key === selected)) choose(null)
   office?.setAgents(agents)
   render()
 })

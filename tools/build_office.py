@@ -301,7 +301,7 @@ def build(M):
     box("wall_front_c", dx1 - dx0, H - door["height"] - 0.06, T, (door["x"], door["height"] + 0.06, F + T / 2), M["brick"], 0, where="cutaway")
     box("door", door["width"], door["height"], 0.045, (door["x"], 0, F + 0.06), M["steel"], 0.003, where="cutaway")
 
-    # White-painted brick and tall street-facing steel windows. The panel adds the glass.
+    # White-painted brick and tall street-facing steel window openings.
     box("wall_back", W + 2 * T, H, T, (cx, 0, B - T / 2), M["brick"], 0)
     win = LAYOUT["windows"]
     wx = R + T / 2
@@ -434,18 +434,6 @@ def screen(M, x, y, z, w, h, yaw=0):
 
 
 def fishbowl(M, room, back):
-    x0, x1, z, h = room["x0"], room["x1"], room["z1"], room["height"]
-    door0, door1 = room["door"]
-    for x in (x0, x1):
-        for y in (0, h - 0.045):
-            box("glass_track", 0.05, 0.045, z - back, (x, y, (z + back) / 2), M["steel"])
-        for cz in (back + 0.025, back + (z - back) / 3, back + 2 * (z - back) / 3, z):
-            box("glass_post", 0.05, h, 0.05, (x, 0, cz), M["steel"])
-    for a, b in ((x0, door0), (door1, x1)):
-        box("glass_track", b - a, 0.045, 0.05, ((a + b) / 2, 0, z), M["steel"])
-        for cx in ((a + b) / 2, door0 if b == door0 else door1):
-            box("glass_post", 0.05, h, 0.05, (cx, 0, z), M["steel"])
-    box("glass_header", x1 - x0, 0.045, 0.05, ((x0 + x1) / 2, h - 0.045, z), M["steel"])
     mt = room["table"]
     x, mz, d, w = mt["x"], mt["z"], mt["d"], mt["w"]
     box("meeting_top", w, 0.045, d, (x, 0.72, mz), M["oak"], 0.015)
@@ -510,22 +498,6 @@ def arcade(M, x, z, colour):
 
 
 def games(M, game, back):
-    x, z = game["pool"]["x"], game["pool"]["z"]
-    box("pool_body", 1.46, 0.24, 2.75, (x, 0.55, z), M["oak"], 0.035)
-    box("pool_felt", 1.24, 0.022, 2.53, (x, 0.79, z), M["felt"], 0.005)
-    for dx in (-0.53, 0.53):
-        for dz in (-1.07, 1.07):
-            box("pool_leg", 0.19, 0.55, 0.2, (x + dx, 0, z + dz), M["steel"], 0.018)
-        for dz in (-0.64, 0.64):
-            box("pool_rail", 0.12, 0.06, 1.17, (x + dx * 1.26, 0.79, z + dz), M["oak"], 0.01)
-        for dz in (-1.29, 0, 1.29):
-            cyl("pool_pocket", 0.071, 0.071, 0.012, (x + dx * 1.18, 0.811, z + dz), M["plastic"])
-    for dz in (-1.32, 1.32):
-        box("pool_rail", 1.11, 0.06, 0.12, (x, 0.79, z + dz), M["oak"], 0.01)
-    for dx, dz, colour in ((-0.17, -0.62, "ceramic"), (0.16, 0.55, "coral"), (0.19, 0.61, "mustard"), (0.13, 0.61, "pp_blue")):
-        ball = cyl("pool_ball", 0.028, 0.028, 0.054, (x + dx, 0.811, z + dz), M[colour], bevel=0.015)
-        smooth(ball)
-    bar("pool_cue", (x - 0.42, 0.82, z + 0.81), (x - 0.29, 0.82, z - 0.63), 0.009, M["oak"])
     for ax, colour in zip(game["arcade"], ("teal", "coral")):
         arcade(M, ax, back + 0.39, colour)
 

@@ -53,8 +53,8 @@ def export(path, animations, frame_step=1):
         export_image_format="AUTO", export_materials="EXPORT")
 
 
-def avatar(name):
-    folder = os.path.join(SRC, "Avatars/Adults", name)
+def avatar(name, collection="Adults"):
+    folder = os.path.join(SRC, "Avatars", collection, name)
     load(os.path.join(folder, "Export", name + ".fbx")).animation_data_clear()
     textures = os.path.join(folder, "Textures")
     for image in bpy.data.images:
@@ -78,5 +78,7 @@ os.makedirs(os.path.join(OUT, "people"), exist_ok=True)
 os.makedirs(os.path.join(OUT, "motion"), exist_ok=True)
 for name in AVATARS:
     avatar(name)
+avatar("Business_Male_01", "Professions")
+avatar("Business_Female_02", "Professions")
 for clip_id, (folder, source, step) in CLIPS.items():
     clip(clip_id, folder, source, step)

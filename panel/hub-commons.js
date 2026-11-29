@@ -71,20 +71,40 @@ function espresso(k, f, u, y, v) {
 
 // --- zones -------------------------------------------------------------------------------------
 
-// Sofa and two armchairs around a low table on a rug: four seats.
-function lounge(k, { x, z, yaw = 0, cloth = k.hub.accent, rug = k.hub.casework }, group) {
+// Chair poses are derived from the same furniture descriptions used to draw the lounge.
+const LOUNGES = {
+  pair: [[0, -1.30, 0, 1.76], [0, 1.30, HALF_TURN, 1.76]],
+  sectional: [[0, -1.30, 0, 1.98], [-1.00, 0.32, QUARTER_TURN, 1.30], [0.56, 1.30, HALF_TURN, 0.90]],
+  booth: [[0, -1.30, 0, 2.08], [-0.59, 1.30, HALF_TURN, 0.88], [0.59, 1.30, HALF_TURN, 0.88]],
+  chairs: [[-0.60, -1.25, 0, 0.84], [0.60, -1.25, 0, 0.84], [-0.60, 1.25, HALF_TURN, 0.84], [0.60, 1.25, HALF_TURN, 0.84]],
+}
+
+function lounge(k, { x, z, yaw = 0, cloth = k.hub.accent, rug = k.hub.casework }, group, [layout, tableStyle]) {
   const f = frame(x, z, yaw)
   k.mat(x, z, 3.0, 3.6, rug, yaw)
-  k.sofa(...f.at(0, -1.35), 1.74, yaw, cloth)
-  for (const u of [-0.56, 0.56]) k.sofa(...f.at(u, 1.35), 0.9, yaw + HALF_TURN, cloth)
-  coffeeTable(k, x, z, yaw, 1.05, 0.56)
+  if (tableStyle === 'round' || tableStyle === 'oval') {
+    k.cyl('steel', x, 0, z, 0.46, 0.37)
+    k.part('cyl', 'timber', x, 0.37, z, tableStyle === 'round' ? 0.77 : 1.14, 0.045, 0.77, yaw)
+  } else if (tableStyle === 'low-block') {
+    f.box(k, 'casework', 0, 0.02, 0, 0.93, 0.32, 0.56)
+    f.box(k, 'timber', 0, 0.34, 0, 1.02, 0.049, 0.61)
+  } else coffeeTable(k, x, z, yaw, 1.05, 0.56)
   floorLamp(k, f.at(1.2, -1.5))
-  const [px, pz] = f.at(-1.22, -1.52)
-  k.plant(px, 0, pz, 0.9, k.hub.mark)
-  return [
-    ...[-0.38, 0.38].map((u) => seat(group, f.at(u, -1.35), yaw)),
-    ...[-0.56, 0.56].map((u) => seat(group, f.at(u, 1.35), yaw + HALF_TURN)),
-  ]
+  const spots = []
+  for (const [u, v, turn, width] of LOUNGES[layout]) {
+    k.sofa(...f.at(u, v), width, yaw + turn, cloth)
+    const [sx, sz] = f.at(u, v)
+    const offsets = width > 1.6 ? [-0.38, 0.38] : [0]
+    for (const dx of offsets) {
+      const facing = yaw + turn
+      spots.push(seat(group, [sx + dx * Math.cos(facing), sz - dx * Math.sin(facing)], facing))
+    }
+  }
+  if (layout !== 'sectional') {
+    const [px, pz] = f.at(-1.22, -1.52)
+    k.plant(px, 0, pz, 0.9, k.hub.mark)
+  }
+  return spots
 }
 
 // Round café table with backless stools: up to four seats. People walk in from behind a stool,
@@ -177,6 +197,6 @@ function view(k, { x, z }, group) {
 const ZONES = { lounge, cafe, coffeeBar, highTable, pingPong, foosball, view }
 
 // Builds every zone of a hub's commons and returns its places, grouped by hangout.
-export function buildCommons(k, zones) {
-  return zones.flatMap((zone, i) => ZONES[zone.type](k, zone, `${zone.type}-${i}`))
+export function buildCommons(k, zones, loungeDesign) {
+  return zones.flatMap((zone, i) => ZONES[zone.type](k, zone, `${zone.type}-${i}`, loungeDesign))
 }
