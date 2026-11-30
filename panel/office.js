@@ -29,7 +29,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { loadCast, createCast } from './people.js'
-import { createTag, tagText } from './tags.js'
+import { createTag, hueOf, tagText } from './tags.js'
 import { createTree } from './tree.js'
 import { DEFAULT_HUB, hubById } from './hubs.js'
 
@@ -243,6 +243,7 @@ export async function createOffice(host, { onPick, onHover } = {}) {
     document.documentElement.style.setProperty('--grade', grade.ink)
     activeInterior?.setBoardView?.(boardView([...agentsByKey.values()]))
   }
+  kit.chairs = createChairBatch(scene, kit.chair, newYorkDesks.length)
   const desks = newYorkDesks.map((pose, index) => buildDesk(scene, kit, layout.desk, pose, index))
   const ceoDesk = buildDesk(scene, kit, {
     seatX: -0.85,
@@ -444,6 +445,15 @@ export async function createOffice(host, { onPick, onHover } = {}) {
     }
   }
 
+  const games = createGames(scene, cast)
+  // What a change of state looks like: a cheer when a task finishes, a wave when an agent needs
+  // you, both arms up when it is blocked.
+  let lastStates = new Map()
+  const GESTURE_FOR = { done: 'cheer', waiting: 'wave', blocked: 'distress' }
+  const react = (agent, before) => {
+    if (before && before !== agent.state && GESTURE_FOR[agent.state]) cast.gesture(agent.key, GESTURE_FOR[agent.state])
+  }
+
   // Desk assignment: an agent keeps its desk; new agents take the first free desk.
   const seatOf = new Map()
   let agentsByKey = new Map()
@@ -487,12 +497,14 @@ export async function createOffice(host, { onPick, onHover } = {}) {
     for (const desk of desks) {
       const agent = desk.agent ? agentsByKey.get(desk.agent) : null
       desk.show(agent?.state ?? 'empty', agent)
-      desk.personalize(desk.agent)
+      desk.personalize(desk.agent, agent?.kind)
     }
     // People are placed on the first sync and walk for every change after it.
-    castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null, workspace: a.workspace }]))
+    castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null, workspace: a.workspace, kind: a.kind }]))
     castRoster.set(CEO.key, CEO)
     cast.sync(castRoster.values(), !synced)
+    if (synced) for (const agent of agents) react(agent, lastStates.get(agent.key))
+    lastStates = new Map(agents.map((a) => [a.key, a.state]))
     synced = true
     syncTags([...agents, CEO_TAG])
     activeInterior?.setBoardView?.(boardView(agents))
@@ -717,12 +729,13 @@ export async function createOffice(host, { onPick, onHover } = {}) {
       console.info(`[hq] the office is drawing slowly; ${degraded === 1 ? 'ambient occlusion off' : 'rendering at 1x pixels'}`)
       applyQuality()
     }
-    const moving = cast.moving
+    const moving = cast.moving || games.active
     // A few ms of slack, so the cap lands on whole display frames instead of skipping one more.
     if (pending < 1 / (moving ? fps : fps / 2) - 0.004) return
     const dt = pending
     pending = 0
     cast.update(dt)
+    games.update(now)
     stepFocus(dt)
     weather?.tick(now)
     for (const desk of desks) desk.tick(now)
@@ -1244,7 +1257,7 @@ function buildDesk(scene, kit, desk, at, index) {
     mesh.rotation.x = -Math.PI / 2
     mesh.position.set(x, 0.7515, z)
     group.add(mesh)
-    return mesh.material
+    return mesh
   }
   const spill = card(0x9cc4ff, 0.9, 0.02, 0)
   const pool = card(0xffa54a, 0.6, lamp.x, lamp.z)
@@ -1287,16 +1300,22 @@ function buildDesk(scene, kit, desk, at, index) {
   }
   props.visible = false
 
-  const chair = kit.chair.clone(true)
-  if (desk.chairColor !== undefined) {
-    chair.traverse((part) => {
+  // Chairs share one instanced mesh per part (one draw each for every desk); a desk with its own
+  // chair colour keeps a plain copy. `chair` is the pose node either way.
+  const chair = new THREE.Object3D()
+  group.add(chair)
+  let chairSlot = -1
+  if (desk.chairColor === undefined) chairSlot = kit.chairs.claim()
+  else {
+    const copy = kit.chair.clone(true)
+    copy.traverse((part) => {
       if (!part.isMesh || Array.isArray(part.material)) return
       if (!/^(Back,|Seat upholstery,)/.test(part.material.name)) return
       part.material = part.material.clone()
       part.material.color.setHex(desk.chairColor)
     })
+    chair.add(copy)
   }
-  group.add(chair)
   const localPelvis = new THREE.Vector3(desk.seatX, 0, 0.05)
 
   const hit = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.3, 1.4), new THREE.MeshBasicMaterial({ visible: false }))
@@ -1315,6 +1334,9 @@ function buildDesk(scene, kit, desk, at, index) {
   const poseChair = (x, z, turn) => {
     chair.position.set(x, 0, z)
     chair.rotation.y = Math.PI / 2 + turn
+    if (chairSlot < 0) return
+    chair.updateMatrix()
+    kit.chairs.set(chairSlot, chair.matrix, group.matrixWorld)
   }
   const place = {
     setPose({ x, z, yaw }) {
@@ -1339,15 +1361,17 @@ function buildDesk(scene, kit, desk, at, index) {
       const start = performance.now() + delay * 1000
       move = { from: { x: chair.position.x, z: chair.position.z, turn: chair.rotation.y - Math.PI / 2 }, to, start, end: start + duration * 1000 }
     },
-    personalize(key) {
-      if (key === propKey) return
-      propKey = key
+    personalize(key, kind = '') {
+      const id = key && `${key}|${kind}`
+      if (id === propKey) return
+      propKey = id
       if (!key) {
         props.visible = false
         return
       }
       const hash = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
-      accent.color.setHSL((hash % 360) / 360, 0.44, 0.5)
+      // The accent is the agent kind's colour, as on its name tag: Claude's desk reads as Claude's.
+      accent.color.setHSL(kind ? hueOf(kind) / 360 : (hash % 360) / 360, 0.44, 0.5)
       const chosen = hash % variants.length
       variants.forEach((variant, i) => (variant.visible = i === chosen))
       props.visible = true
@@ -1369,8 +1393,10 @@ function buildDesk(scene, kit, desk, at, index) {
       noteMaterial.opacity = look.note ? 0.92 : 0
       screenMaterial.emissive.setHex(look.tint)
       screenMaterial.emissiveIntensity = look.screen
-      spill.opacity = look.spill
-      pool.opacity = look.lamp * 0.7
+      spill.visible = look.spill > 0
+      spill.material.opacity = look.spill
+      pool.visible = look.lamp > 0
+      pool.material.opacity = look.lamp * 0.7
       bulb.emissiveIntensity = look.lamp * 14
     },
     tick(now) {
@@ -1382,7 +1408,7 @@ function buildDesk(scene, kit, desk, at, index) {
       }
       if (!look.pulse) return
       const k = 0.55 + 0.45 * Math.sin(now / 420)
-      pool.opacity = 0.7 * k
+      pool.material.opacity = 0.7 * k
       bulb.emissiveIntensity = 14 * k
       noteMaterial.opacity = 0.55 + 0.4 * k
     },
@@ -1390,6 +1416,128 @@ function buildDesk(scene, kit, desk, at, index) {
   place.show('empty')
   place.setPose(at)
   return place
+}
+
+// One InstancedMesh per part of the chair model, with a slot per desk, so the chairs cost a few
+// draws however many desks there are.
+function createChairBatch(scene, source, capacity) {
+  source.updateMatrixWorld(true)
+  // Parts keep the model root's own transform, as a clone of it in a desk would.
+  const parts = []
+  source.traverse((object) => {
+    if (!object.isMesh) return
+    const mesh = new THREE.InstancedMesh(object.geometry, object.material, capacity)
+    mesh.castShadow = object.castShadow
+    mesh.receiveShadow = object.receiveShadow
+    mesh.frustumCulled = false
+    mesh.count = 0
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    scene.add(mesh)
+    parts.push({ mesh, local: object.matrixWorld.clone() })
+  })
+  const world = new THREE.Matrix4()
+  const instance = new THREE.Matrix4()
+  let used = 0
+  return {
+    claim() {
+      if (used >= capacity) throw new Error('more chairs than the batch holds')
+      for (const { mesh } of parts) mesh.count = used + 1
+      return used++
+    },
+    set(slot, chairMatrix, deskMatrix) {
+      world.multiplyMatrices(deskMatrix, chairMatrix)
+      for (const { mesh, local } of parts) {
+        mesh.setMatrixAt(slot, instance.multiplyMatrices(world, local))
+        mesh.instanceMatrix.needsUpdate = true
+      }
+    },
+  }
+}
+
+// Mini-games: two people standing at a ping-pong table or a table football play rallies, with a
+// ball between them; at the end of each one the winner cheers.
+const GAMES = {
+  pingpong: { per: 900, hits: [4, 9], top: 0.8, arc: 0.26, color: 0xffa94d },
+  foosball: { per: 380, hits: [6, 12], top: 0.78, arc: 0, color: 0xfff6e8 },
+}
+
+function createGames(scene, cast) {
+  const geometry = new THREE.SphereGeometry(0.024, 10, 8)
+  const pool = Array.from({ length: 4 }, () => {
+    const ball = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial())
+    ball.visible = false
+    ball.userData.busy = false
+    scene.add(ball)
+    return ball
+  })
+  const running = new Map() // table -> { ball, start, hits, quiet }
+  const release = (state) => {
+    state.ball.visible = false
+    state.ball.userData.busy = false
+  }
+  const rally = (state, spec, at) => {
+    state.start = at
+    state.hits = spec.hits[0] + Math.floor(Math.random() * (spec.hits[1] - spec.hits[0] + 1))
+  }
+  return {
+    get active() {
+      return running.size > 0
+    },
+    update(now) {
+      if (REDUCED_MOTION) return
+      const tables = cast.games()
+      const open = new Set(tables.map((table) => table.group))
+      for (const [group, state] of running) {
+        if (open.has(group)) continue
+        release(state)
+        running.delete(group)
+      }
+      for (const { group, kind, a, b } of tables) {
+        const spec = GAMES[kind]
+        let state = running.get(group)
+        if (!state) {
+          const ball = pool.find((candidate) => !candidate.userData.busy)
+          if (!ball) continue
+          ball.userData.busy = true
+          ball.material.color.setHex(spec.color)
+          state = { ball, start: 0, hits: 0, quiet: now + 800 }
+          rally(state, spec, state.quiet)
+          running.set(group, state)
+        }
+        if (now < state.quiet) {
+          state.ball.visible = false
+          continue
+        }
+        const t = (now - state.start) / spec.per
+        const hit = Math.floor(t)
+        if (hit >= state.hits) {
+          cast.gesture((Math.random() < 0.5 ? a : b).key, 'cheer')
+          state.ball.visible = false
+          state.quiet = now + 4200
+          rally(state, spec, state.quiet)
+          continue
+        }
+        const f = t - hit
+        const length = Math.hypot(b.x - a.x, b.z - a.z) || 1
+        const ux = (b.x - a.x) / length
+        const uz = (b.z - a.z) / length
+        let [x0, z0, x1, z1] = [a.x + ux * 0.55, a.z + uz * 0.55, b.x - ux * 0.55, b.z - uz * 0.55]
+        if (kind === 'foosball') {
+          // The pitch runs across the line between the players.
+          const [mx, mz] = [(a.x + b.x) / 2, (a.z + b.z) / 2]
+          ;[x0, z0, x1, z1] = [mx + uz * 0.5, mz - ux * 0.5, mx - uz * 0.5, mz + ux * 0.5]
+        }
+        const s = hit % 2 ? 1 - f : f
+        const drift = Math.sin(hit * 2.1) * 0.18 // each shot lands a little differently
+        state.ball.position.set(
+          x0 + (x1 - x0) * s - uz * drift,
+          spec.top + spec.arc * 4 * f * (1 - f),
+          z0 + (z1 - z0) * s + ux * drift,
+        )
+        state.ball.visible = true
+      }
+    },
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

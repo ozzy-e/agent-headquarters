@@ -31,7 +31,7 @@ Screenshots use example agent data.
 
 ## Requirements
 
-- Orca 1.4.247 or later, running the desktop app.
+- Orca 1.4.248 or later, running the desktop app.
 - A graphics device and runtime supporting WebGPU or WebGL 2.
 
 ## Install
@@ -81,6 +81,15 @@ server's agents for you (see [Access and privacy](#access-and-privacy)).
   lounge and café while seats last; the roster lists everyone either way. Desk signals and tags
   carry the same state glyphs as the roster.
 - A short activity line shows recent joins and state changes.
+- When an agent starts needing you, a desktop notification names its task and workspace (switch it
+  off in **Settings → Desktop notifications**). **Open in Orca** in the details card jumps to the
+  agent's terminal; agents on paired servers live in another Orca, so they have no button.
+- Each agent kind has its own colour, shared by its name tag, its desk accent and its person's
+  clothes, so Claude Code, Codex and the rest are told apart at a glance.
+- Agents react to what happens: a finished task brings a cheer, an agent that needs you
+  waves from its desk, and a blocked one throws both arms up now and then.
+- Finished agents who pair up at the ping-pong table or table football play rallies with a ball
+  between them, and the winner cheers.
 - **Settings** controls tags, breaks, camera, skyline, local time of day, lighting, weather,
   Christmas tree, the activity ticker, workspace grouping and battery saver. Each hub has its own
   colour grade: **Local time of day** follows the city's dawn, golden hour and dusk; **Lighting**
@@ -97,10 +106,13 @@ performing the depicted activity.
 
 ## Access and privacy
 
-Agent Headquarters runs a trusted worker and requests `workspace:read` and `agent:read`. It lists
-workspaces and their agents to build the roster, including agent tasks and workspace names.
-The worker does not write to Orca or send commands to terminals. If the all-workspace snapshot
-is unavailable, the panel falls back to the focused workspace.
+Agent Headquarters runs a trusted worker and requests `workspace:read`, `agent:read`,
+`workspace:write`, `notifications:show` and `storage:own`. It lists workspaces and their agents to
+build the roster, including agent tasks and workspace names. The worker writes to Orca in exactly
+two ways, both on your request or event: it shows a desktop notification when an agent starts
+needing you, and it brings a workspace or terminal to the front when you press **Open in Orca**
+(`workspace:write`). It never sends commands to terminals. `storage:own` keeps the notification
+switch. If the all-workspace snapshot is unavailable, the panel falls back to the focused workspace.
 
 Agents on Orca servers your desktop is paired with (`orca environment list`) don't reach plugins
 through Orca's plugin API, so the worker also runs the `orca` command that ships with Orca:
@@ -137,14 +149,15 @@ HTML/Three.js panel; use the desktop app to check the actual scene.
 | Path | Purpose |
 |---|---|
 | `worker/main.js`, `panel/agents.js` | Workspace snapshots and live agent roster. |
+| `worker/notify.js` | Desktop notifications when an agent needs you, and "Open in Orca". |
 | `worker/servers.js` | Agents on paired Orca servers, read with the `orca` command. |
-| `panel/main.js`, `panel/index.html`, `panel/tags.js` | Controls, details, and name tags. |
+| `panel/main.js`, `panel/index.html`, `panel/tags.js`, `panel/title.js` | Controls, details, name tags, and title cleanup shared with the worker. |
 | `panel/office.js`, `panel/people.js` | Scene, camera, picking, avatars, lighting, and movement. |
 | `panel/hubs.js`, `panel/hub-interior.js`, `panel/hub-programs.js` | Hub catalog and the eleven offices built in Three.js. |
 | `panel/hub-commons.js`, `panel/hub-navigation.js` | Social areas and walking routes. |
 | `panel/assets/`, `panel/vendor/three/` | Models, textures, the twelve city skylines, and vendored Three.js. |
 | `tools/` | New York office and avatar build scripts and model sources. |
-| `test/` | Worker tests, run by `orca plugin test .`. |
+| `test/` | Worker tests (snapshot, servers, notifications), run by `orca plugin test .`. |
 | `docs/images/` | README screenshots. |
 
 The New York office is built with Blender from `panel/assets/office/layout.json` and
@@ -156,6 +169,21 @@ tools/fetch_sources.sh
 Blender -b -P tools/build_office.py -- preview .orca/shots/preview.png
 Blender -b -P tools/build_office.py -- bake 2048 256
 ```
+
+## Contributing
+
+Want to make the office more fun? Open a pull request. Small, delightful changes are welcome:
+new gestures, hangouts, office events (a pizza party, a fire drill), seasonal decor, or ideas for
+what agents do while they wait. A good PR keeps these ground rules:
+
+- Run `orca plugin validate .` and `orca plugin test .` before you push.
+- Check the scene in the Orca desktop app, not only in a browser: `orca plugin dev watch .`.
+- Keep it read-only where you can; ask for a new permission only when a feature needs it, and say
+  why in the PR.
+- Respect reduced motion and battery saver, and keep new assets free to redistribute (see
+  [asset credits](panel/assets/CREDITS.md)).
+
+Open an issue first if you are unsure whether an idea fits.
 
 ## Credits and licensing
 

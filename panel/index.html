@@ -543,8 +543,12 @@
         font-size: 15px;
         cursor: pointer;
       }
-      #detail .back {
+      #detail .back,
+      #detail .open-orca {
         margin-top: 8px;
+      }
+      #detail .open-orca {
+        margin-right: 6px;
       }
       #roster,
       #settings,
@@ -1233,6 +1237,7 @@
                 <label class="setting"><span>Hub weather<small>Rain, snow or bright sun at the windows.</small></span><input class="switch" type="checkbox" name="weather" /></label>
                 <label class="setting"><span>Christmas tree<small>A decorated tree with presents in every office.</small></span><input class="switch" type="checkbox" name="tree" /></label>
                 <label class="setting"><span>Activity ticker<small>Recent joins and state changes in the bar.</small></span><input class="switch" type="checkbox" name="ticker" /></label>
+                <label class="setting"><span>Desktop notifications<small>A notification when an agent starts needing you.</small></span><input class="switch" type="checkbox" name="notify" /></label>
                 <label class="setting"><span>Battery saver<small>Half the frame rate and lighter shading.</small></span><input class="switch" type="checkbox" name="saver" /></label>
               </div>
             </section>

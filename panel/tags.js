@@ -15,7 +15,7 @@ const MARKS = { waiting: '!', blocked: '×', done: '✓' }
 
 // A steady colour per agent kind, so the same tool reads the same everywhere.
 const HUES = { claude: 18, codex: 190, gemini: 215, omp: 265, opencode: 155, opencode2: 155, cursor: 235, copilot: 290, droid: 125, grok: 0, kimi: 330, you: 42 }
-const hueOf = (kind) => HUES[kind] ?? [...kind].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
+export const hueOf = (kind) => HUES[kind] ?? [...kind].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
 const projectHueOf = (workspace) => [...(workspace || '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 23)
 
 // What the pill says for an agent: the agent and its project, its task and the agent, or its
