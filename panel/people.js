@@ -24,6 +24,7 @@
 
 import * as THREE from 'three/webgpu'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
+import { hueOf } from './tags.js'
 
 const AVATARS = [
   'Female_Adult_02',
@@ -61,8 +62,11 @@ const CLOTHING = /shirt|jacket|top|dress|suit|pants|trouser|clothing/i
 const UP = new THREE.Vector3(0, 1, 0)
 const TURN_RATE = 7 // rad/s
 // The captured walk is an easy stroll; play it this much faster and move to match, so people
-// cross the floor briskly without their feet sliding.
-const WALK_PACE = 2
+// cross the floor at a purposeful but not hurried pace without their feet sliding.
+const WALK_PACE = 1.5
+// A person whose agent has gone stays this long before walking out, so a short session is not a
+// dash in and straight back out.
+const LEAVE_DELAY = 5000 // ms
 const MOVING = new Set(['walking', 'aligning', 'sitting', 'rising', 'settling'])
 const REDUCED_MOTION = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 // Lounge seats have backs and tables in front, so people do not use the desk's walk-in sit-down
@@ -129,6 +133,25 @@ function pelvisOf(root) {
   })
   return pelvis
 }
+// The arm bones, left and right (`s`: +1 left, -1 right, as seen from the person), for gestures.
+function armsOf(root) {
+  const find = (re) => {
+    let found = null
+    root.traverse((o) => {
+      if (!found && o.isBone && re.test(o.name)) found = o
+    })
+    return found
+  }
+  return [['L', 1], ['R', -1]]
+    .map(([side, s]) => ({
+      s,
+      upper: find(new RegExp(`[ _]${side}[ _]UpperArm$`)),
+      fore: find(new RegExp(`[ _]${side}[ _]Forearm$`)),
+      hand: find(new RegExp(`[ _]${side}[ _]Hand$`)),
+    }))
+    .filter((arm) => arm.upper && arm.fore && arm.hand)
+}
+
 function headOf(root) {
   let head = null
   root.traverse((o) => {
@@ -238,7 +261,7 @@ export function createCast(scene, kit, floor) {
     return best
   }
 
-  const spawn = (key, workspace = null) => {
+  const spawn = (key, workspace = null, kind = '') => {
     const avatar = key === 'you' ? executive : pickAvatar(key)
     const body = cloneSkinned(avatar.scene)
     const root = new THREE.Group()
@@ -250,7 +273,9 @@ export function createCast(scene, kit, floor) {
     const mixer = new THREE.AnimationMixer(body)
     const head = headOf(body)
     const hash = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
-    const wardrobe = new THREE.Color().setHSL((hash % 360) / 360, 0.32, 0.5)
+    // Clothes take the agent kind's colour (as its name tag and desk do), with a little per-agent drift.
+    const wardrobeHue = kind ? (hueOf(kind) + ((hash % 41) - 20) + 360) % 360 : hash % 360
+    const wardrobe = new THREE.Color().setHSL(wardrobeHue / 360, 0.32, 0.5)
     let headMesh = null
     body.traverse((part) => {
       if (!part.isMesh || Array.isArray(part.material)) return
@@ -289,6 +314,9 @@ export function createCast(scene, kit, floor) {
       face: null, // key of someone at the same hangout to look at
       sipUntil: 0,
       ackUntil: 0, // brief look toward the door on arrival or departure
+      arms: armsOf(body),
+      gesture: null, // { type, start } while the arms are posed over the captured motion
+      nextGesture: performance.now() + 4000 + Math.random() * 8000, // next call for help
     }
     mixer.addEventListener('finished', (e) => e.action === person.action && finishTransition(person))
     people.set(key, person)
@@ -311,6 +339,65 @@ export function createCast(scene, kit, floor) {
     if (person.action && person.action !== next) person.action.crossFadeTo(next, fade, false)
     person.action = next
     person.clipId = id
+  }
+
+  // --- gestures ------------------------------------------------------------------------------
+  // Arms are posed over whatever clip is playing: cheering when a task finishes, a wave when an
+  // agent needs you, both arms up and flailing when it is blocked. Each arm bone is aimed at a
+  // world direction, shoulder first, and eased in and out.
+  const GESTURES = {
+    cheer: { dur: 2.6, only: 0, wave: 0.45, speed: 11 },
+    wave: { dur: 3.2, only: -1, wave: 0.6, speed: 8 },
+    distress: { dur: 3.6, only: 0, wave: 0.85, speed: 14 },
+  }
+  const gp0 = new THREE.Vector3()
+  const gp1 = new THREE.Vector3()
+  const gdir = new THREE.Vector3()
+  const gtarget = new THREE.Vector3()
+  const gside = new THREE.Vector3()
+  const gforward = new THREE.Vector3()
+  const gdelta = new THREE.Quaternion()
+  const gworld = new THREE.Quaternion()
+  const gparent = new THREE.Quaternion()
+  const aim = (bone, child, target, weight) => {
+    bone.updateWorldMatrix(true, false)
+    child.updateWorldMatrix(true, false)
+    bone.getWorldPosition(gp0)
+    child.getWorldPosition(gp1)
+    gdir.subVectors(gp1, gp0).normalize()
+    gdelta.setFromUnitVectors(gdir, target)
+    bone.getWorldQuaternion(gworld).premultiply(gdelta)
+    bone.parent.getWorldQuaternion(gparent).invert()
+    bone.quaternion.slerp(gparent.multiply(gworld), weight)
+    bone.updateMatrixWorld(true)
+  }
+  const startGesture = (person, type) => {
+    const now = performance.now()
+    person.gesture = { type, start: now }
+    // Someone left waiting calls out again now and then, blocked ones more often.
+    person.nextGesture = now + (type === 'distress' ? 6000 : 10000) + Math.random() * 7000
+  }
+  const animateGesture = (person, now) => {
+    const gesture = person.gesture
+    if (!gesture) return
+    const spec = GESTURES[gesture.type]
+    const t = (now - gesture.start) / 1000
+    if (t >= spec.dur) {
+      person.gesture = null
+      return
+    }
+    const weight = THREE.MathUtils.smoothstep(Math.min(t, spec.dur - t), 0, 0.35)
+    const yaw = person.root.rotation.y
+    gside.set(1, 0, 0).applyAxisAngle(UP, yaw)
+    gforward.set(0, 0, 1).applyAxisAngle(UP, yaw)
+    for (const arm of person.arms) {
+      if (spec.only && arm.s !== spec.only) continue
+      gtarget.copy(UP).addScaledVector(gside, arm.s * 0.6).addScaledVector(gforward, 0.1).normalize()
+      aim(arm.upper, arm.fore, gtarget, weight)
+      const sway = Math.sin(t * spec.speed + (arm.s > 0 ? 0 : 1.7))
+      gtarget.copy(UP).addScaledVector(gside, arm.s * (0.3 + spec.wave * sway)).normalize()
+      aim(arm.fore, arm.hand, gtarget, weight)
+    }
   }
 
   const local = (person, v) => v.clone().setY(0).applyAxisAngle(UP, person.root.rotation.y)
@@ -419,7 +506,10 @@ export function createCast(scene, kit, floor) {
       spotOwner.delete(person.place.spot)
       person.face = null
     }
-    if (place.kind === 'spot') spotOwner.set(place.spot, person.key)
+    if (place.kind === 'spot') {
+      spotOwner.set(place.spot, person.key)
+      inviteToGame(person, place.spot)
+    }
     person.place = place
     person.settle = null
     if (REDUCED_MOTION) {
@@ -582,9 +672,23 @@ export function createCast(scene, kit, floor) {
     for (const [spot, owner] of spotOwner) if (owner !== key) occupied.add(spot.group)
     const options = floor.spots.filter((spot) =>
       (!spotOwner.has(spot) || spotOwner.get(spot) === key) && (!leaving || spot.group !== leaving))
-    const weight = (spot) => (occupied.has(spot.group) ? breaks?.join ?? 1 : 1)
+    const weight = (spot) => (occupied.has(spot.group) ? (breaks?.join ?? 1) * (GAME_TABLE.test(spot.group ?? '') ? 3 : 1) : 1)
     let roll = Math.random() * options.reduce((sum, spot) => sum + weight(spot), 0)
     return options.find((spot) => (roll -= weight(spot)) < 0) ?? null
+  }
+
+  // A table game needs two. When someone takes a place at a ping-pong table or table football,
+  // another finished agent resting at a different hangout is asked to take the opposite side, so
+  // a pair forms instead of waiting for two people to wander there by chance.
+  const GAME_TABLE = /^(pingpong|foosball)/i
+  const inviteToGame = (player, spot) => {
+    if (!breaks || !GAME_TABLE.test(spot.group ?? '')) return
+    const opposite = floor.spots.find((s) => s.group === spot.group && s !== spot && !spotOwner.has(s))
+    if (!opposite) return
+    const candidates = [...people.values()].filter((p) =>
+      p !== player && !p.leaving && p.state === 'done' && p.place?.kind === 'spot' &&
+      !GAME_TABLE.test(p.place.spot.group ?? '') && (p.mode === 'seated' || p.mode === 'standing'))
+    if (candidates.length) goTo(candidates[Math.floor(Math.random() * candidates.length)], { kind: 'spot', spot: opposite })
   }
 
   // Where an agent belongs: its desk, or a hangout once it is done (breaks permitting). Agents
@@ -651,7 +755,7 @@ export function createCast(scene, kit, floor) {
           const place = desiredPlace(null, agent)
           if (!place) continue
           keep.add(agent.key)
-          person = spawn(agent.key, agent.workspace)
+          person = spawn(agent.key, agent.workspace, agent.kind)
           person.state = agent.state
           if (place.kind === 'spot') spotOwner.set(place.spot, agent.key)
           if (firstSync || REDUCED_MOTION || place.kind === 'reserved') {
@@ -678,7 +782,7 @@ export function createCast(scene, kit, floor) {
         if (keep.has(person.key)) continue
         if (!person.leaving) {
           person.leaving = true
-          person.leaveAt = performance.now() + 2500
+          person.leaveAt = performance.now() + LEAVE_DELAY
         }
         if (REDUCED_MOTION || (person.place?.kind !== 'exit' && performance.now() >= person.leaveAt && !MOVING.has(person.mode))) goTo(person, { kind: 'exit' })
         person.ackUntil = performance.now() + 900
@@ -696,12 +800,36 @@ export function createCast(scene, kit, floor) {
           (person.mode === 'seated' || person.mode === 'standing')) roam(person, now)
         else if (person.mode === 'seated' && now > person.nextFidget) fidget(person)
         person.mixer.update(dt)
+        if (!person.gesture && !person.leaving && now > person.nextGesture && (person.mode === 'seated' || person.mode === 'standing')) {
+          if (person.state === 'blocked') startGesture(person, 'distress')
+          else if (person.state === 'waiting') startGesture(person, 'wave')
+        }
+        animateGesture(person, now)
         if ((person.mode === 'seated' || person.mode === 'standing') && person.face) {
           const other = people.get(person.face)
           if (other) turnToward(person, Math.atan2(other.root.position.x - person.root.position.x, other.root.position.z - person.root.position.z), dt)
         }
         animateGaze(person, now)
       }
+    },
+    // 'cheer' | 'wave' | 'distress': pose the person's arms for a few seconds.
+    gesture(key, type) {
+      const person = people.get(key)
+      if (person?.arms.length && GESTURES[type] && !REDUCED_MOTION) startGesture(person, type)
+    },
+    // Tables with exactly two people standing at them: [{ group, kind: 'pingpong' | 'foosball',
+    // a: { key, x, z }, b }]. They are playing.
+    games() {
+      const byGroup = new Map()
+      for (const person of people.values()) {
+        const spot = person.place?.kind === 'spot' ? person.place.spot : null
+        if (!spot || person.mode !== 'standing' || person.leaving || !/^(pingpong|foosball)/i.test(spot.group ?? '')) continue
+        if (!byGroup.has(spot.group)) byGroup.set(spot.group, [])
+        byGroup.get(spot.group).push({ key: person.key, x: spot.x, z: spot.z })
+      }
+      return [...byGroup]
+        .filter(([, players]) => players.length === 2)
+        .map(([group, [a, b]]) => ({ group, kind: /^ping/i.test(group) ? 'pingpong' : 'foosball', a, b }))
     },
     head(key) {
       const person = people.get(key)
@@ -716,7 +844,7 @@ export function createCast(scene, kit, floor) {
     },
     // Someone is walking, turning, sitting down or standing up; the office renders smoother then.
     get moving() {
-      for (const person of people.values()) if (MOVING.has(person.mode)) return true
+      for (const person of people.values()) if (person.gesture || MOVING.has(person.mode)) return true
       return false
     },
   }

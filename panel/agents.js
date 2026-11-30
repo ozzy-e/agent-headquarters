@@ -1,3 +1,5 @@
+import { cleanTitle } from './title.js'
+
 // Live roster of every agent on this Orca host and the Orca servers it is paired with, normalized
 // for the office.
 //
@@ -149,6 +151,9 @@ function normalize(agent, key) {
   return {
     key,
     sessionId: agent.sessionId ?? null,
+    terminalId: agent.terminalId ?? null,
+    workspaceId: agent.workspaceId ?? null,
+    server: agent.server ?? null,
     label,
     kind,
     title: cleanTitle(agent.task?.title ?? agent.title ?? '') || label,
@@ -160,14 +165,4 @@ function normalize(agent, key) {
     state: agent.state,
     since: agent.stateStartedAt ?? Date.now(),
   }
-}
-
-// Terminal titles carry spinners, agent glyphs and emoji ("⠋ π - 🐳 ORCA: Fix login").
-function cleanTitle(title) {
-  return title
-    .replace(/\p{Extended_Pictographic}\uFE0F?/gu, '')
-    .replace(/^[^\p{L}\p{N}]+/u, '')
-    .replace(/^\S{1,2}\s+-\s+/u, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
 }

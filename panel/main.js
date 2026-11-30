@@ -173,9 +173,25 @@ const renderRoster = (sorted) => {
 }
 
 const detail = $('detail')
-detail.innerHTML = `<button type="button" class="close" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div><button type="button" class="back">Back to floor</button>`
+detail.innerHTML = `<button type="button" class="close" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div><button type="button" class="open-orca" hidden>Open in Orca</button><button type="button" class="back">Back to floor</button>`
 detail.querySelector('.close').onclick = () => choose(null)
 detail.querySelector('.back').onclick = () => choose(null)
+const openButton = detail.querySelector('.open-orca')
+// The worker shows the agent's terminal, else its workspace. Agents on paired servers live in
+// another Orca, so there is nothing to show.
+const canOpen = (agent) => !agent.server && Boolean(agent.terminalId || (agent.workspaceId && agent.workspaceId !== 'focused'))
+openButton.onclick = async () => {
+  const agent = agents.find((a) => a.key === selected)
+  if (!agent) return
+  try {
+    const answer = await orca.plugin.request('office.open', { terminalId: agent.terminalId, workspaceId: agent.workspaceId })
+    if ((answer?.output ?? answer)?.opened === false) throw new Error('not opened')
+  } catch (error) {
+    console.warn(`[hq] could not open the agent in Orca (${error?.code ?? error})`)
+    setText(openButton, 'Could not open')
+    setTimeout(() => setText(openButton, 'Open in Orca'), 2500)
+  }
+}
 const renderDetail = () => {
   if (selected === 'you') {
     const [where, status] = detail.querySelectorAll('.meta')
@@ -183,6 +199,7 @@ const renderDetail = () => {
     setText(where, 'The CEO')
     status.firstChild.className = 'dot done'
     setText(status.lastChild, 'Keeping an eye on the office')
+    openButton.hidden = true
     detail.classList.add('open')
     return
   }
@@ -194,6 +211,7 @@ const renderDetail = () => {
   setText(where, [agent.label, agent.workspace, agent.branch].filter(Boolean).join(' · '))
   status.firstChild.className = `dot ${agent.state}`
   setText(status.lastChild, `${STATE_TEXT[agent.state]} · ${since(agent.since)}`)
+  openButton.hidden = !canOpen(agent)
 }
 
 // "N need you" is a button: each press selects the next agent that needs you, longest waiting
@@ -432,8 +450,13 @@ const { elements } = form
 for (const key of Object.keys(CHOICES)) elements[key].value = settings[key]
 for (const key of SWITCHES) elements[key].checked = settings[key]
 applyOptions()
+// The worker sends the notifications, so its switch lives in the plugin's storage, where the
+// worker reads it; absent means on.
+elements.notify.checked = true
+orca.storage.get('notify').then((value) => (elements.notify.checked = value !== false)).catch(() => {})
 form.addEventListener('change', (event) => {
   if (event.target.name === 'hub') return switchHub(hubById(event.target.value))
+  if (event.target.name === 'notify') return void orca.storage.set('notify', elements.notify.checked).catch((error) => console.warn(`[hq] notification setting not saved (${error?.code ?? error})`))
   for (const key of Object.keys(CHOICES)) settings[key] = elements[key].value
   for (const key of SWITCHES) settings[key] = elements[key].checked
   saveSettings()

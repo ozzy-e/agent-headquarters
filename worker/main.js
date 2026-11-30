@@ -3,6 +3,7 @@
 // Orca servers this desktop is paired with are read through the `orca` command (servers.js).
 
 import { createServerReader } from './servers.js'
+import { createNotifier, openAgent } from './notify.js'
 
 // One slow workspace must not hold up the whole roster, and a host with many workspaces should
 // not get every request at once.
@@ -13,6 +14,11 @@ const CONCURRENCY = 6
 export default function activate(orca) {
   const readServers = createServerReader(undefined, (line) => orca.log(line))
   orca.panels.handle('office.snapshot', (_input, context) => readOffice(orca, readServers, context?.signal))
+  orca.panels.handle('office.open', (input) => openAgent(orca, input ?? {}))
+  const notify = createNotifier(orca)
+  orca.events.on('agent.status.changed', (event) =>
+    notify(event).catch((error) => orca.log(`notification: ${error?.code ?? error}`)),
+  )
 }
 
 /**
