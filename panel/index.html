@@ -441,7 +441,8 @@
         cursor: pointer;
       }
       header .tabs button:hover,
-      header .tabs button[aria-expanded='true'] {
+      header .tabs button[aria-expanded='true'],
+      header .tabs button[aria-pressed='true'] {
         background: #fff;
         color: #24272c;
         box-shadow: 0 1px 3px rgba(36, 39, 44, 0.12);
@@ -462,6 +463,9 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+      #office-location[hidden] {
+        display: none;
       }
       header .counts {
         margin-left: auto;
@@ -558,6 +562,24 @@
       #settings {
         display: block;
         padding: 0;
+      }
+      .roster-mode header {
+        bottom: 8px;
+      }
+      .roster-mode #roster {
+        flex: 1 1 0;
+        min-height: 0;
+      }
+      .roster-mode #settings {
+        max-height: 40%;
+      }
+      .roster-mode #detail {
+        max-height: 33%;
+        overflow: auto;
+        overflow-wrap: anywhere;
+      }
+      #roster .desk:empty {
+        display: none;
       }
       /* Settings is a small control deck: three sections behind a compact rail. */
       .deck-input {
@@ -944,10 +966,13 @@
         padding: 6px 8px;
         overflow: hidden;
         border-radius: 8px;
-        background: #dfe6ea var(--sky) center 62% / cover no-repeat;
+        background: #dfe6ea center 62% / cover no-repeat;
         box-shadow: inset 0 0 0 1px rgba(36, 39, 44, 0.08);
         cursor: pointer;
         transition: transform 0.12s, box-shadow 0.12s;
+      }
+      .office-ready .hub {
+        background-image: var(--sky);
       }
       .hub::before {
         content: '';
@@ -986,10 +1011,6 @@
       .hub:has(input:focus-visible) {
         outline: 2px solid var(--working-ink);
         outline-offset: 2px;
-      }
-      .hubs:disabled .hub {
-        opacity: 0.6;
-        cursor: progress;
       }
       .tag-preview {
         display: flex;
@@ -1082,23 +1103,28 @@
         padding: 10px;
         color: var(--orca-muted-foreground);
       }
-      #status {
-        position: absolute;
-        inset: 0;
-        display: grid;
-        place-items: center;
-        color: #8a8e95;
-        pointer-events: none;
+      #office-status {
+        padding: 6px 10px;
+        max-height: 30%;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        color: var(--orca-muted-foreground);
+      }
+      #office-status button,
+      #graphics-details {
+        margin-top: 4px;
+      }
+      #graphics-report {
+        margin: 4px 0;
+        white-space: pre-wrap;
+        user-select: text;
       }
       @media (max-width: 440px) {
         header .bar {
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) auto;
           gap: 5px 8px;
         }
         header .counts {
-          grid-row: 2;
-          grid-column: 1 / -1;
+          flex: 1 0 100%;
           flex-wrap: wrap;
           gap: 2px 10px;
           margin: 0;
@@ -1116,24 +1142,35 @@
     </style>
   </head>
   <body>
-    <div class="backdrop" id="backdrop" aria-hidden="true">
+    <div class="backdrop" id="backdrop" aria-hidden="true" hidden>
       <img id="hub-backdrop" alt="" />
     </div>
-    <div id="office" aria-hidden="true"></div>
-    <div id="status" role="status">Opening the office…</div>
+    <div id="office" aria-hidden="true" hidden></div>
     <header class="glass">
       <div class="bar">
         <div class="place">Agent Headquarters<small id="office-location">New York</small></div>
+        <div class="tabs" role="group" aria-label="Panel view">
+          <button type="button" id="mode-office" aria-pressed="true">Office</button>
+          <button type="button" id="mode-roster" aria-pressed="false">Roster</button>
+        </div>
+        <div class="tabs">
+          <button type="button" id="tab-agents" aria-controls="roster" aria-expanded="false">Agents</button>
+          <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
+        </div>
         <div class="counts" id="counts">
           <span class="working-count"><i class="dot working" aria-hidden="true"></i><span id="working-count">0 working</span></span>
           <button type="button" id="tab-attention" aria-controls="attention-queue" aria-expanded="false"><i class="dot" aria-hidden="true"></i><span>0 need you</span></button>
           <span><i class="dot" aria-hidden="true"></i><span id="done-count">0 done</span></span>
           <button type="button" id="attention-tour" title="Show the next agent that needs you" hidden>Camera tour</button>
         </div>
-        <div class="tabs">
-          <button type="button" id="tab-agents" aria-controls="roster" aria-expanded="false">Agents</button>
-          <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
-        </div>
+      </div>
+      <div id="office-status" hidden>
+        <div id="office-status-text" role="status"></div>
+        <button type="button" id="office-retry" hidden>Retry Office</button>
+        <details id="graphics-details" hidden>
+          <summary>Graphics report</summary>
+          <pre id="graphics-report"></pre>
+        </details>
       </div>
       <div id="source-health" role="status"></div>
       <ol id="ticker" aria-label="Recent activity" hidden></ol>
@@ -1144,7 +1181,7 @@
         <ol role="list"></ol>
         <p class="attention-feedback" role="status"></p>
       </section>
-      <nav id="roster" aria-labelledby="tab-agents" hidden>
+      <section id="roster" aria-label="Live agent roster" hidden>
         <div class="roster-tools">
           <input type="search" id="roster-search" placeholder="Search agents or tasks" aria-label="Search agents" />
           <select id="roster-wing" aria-label="Workspace"></select>
@@ -1160,7 +1197,7 @@
           <button type="button" id="roster-clear" hidden>Clear filters</button>
         </div>
         <div id="roster-list"></div>
-      </nav>
+      </section>
       <form id="settings" aria-labelledby="tab-settings" hidden>
         <input class="deck-input" type="radio" name="deck" id="deck-office" checked />
         <input class="deck-input" type="radio" name="deck" id="deck-people" />
@@ -1175,7 +1212,7 @@
             <section class="deck-page office-page">
               <div class="group">
                 <h3>Tech hub</h3>
-                <fieldset class="hubs" id="hubs" disabled>
+                <fieldset class="hubs" id="hubs">
                   <legend class="sr-only">Tech hub</legend>
                 </fieldset>
                 <p class="hint" id="hub-details" aria-live="polite"></p>

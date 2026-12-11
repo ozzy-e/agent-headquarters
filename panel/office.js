@@ -13,6 +13,7 @@
 //                      weather, lighting ('auto' | 'golden' | 'overcast' | 'night'), wing
 //                      (workspace to highlight) and ceoAvatar; any subset
 //   setHub(hub)        swaps the interior, window view and weather without rebuilding the cast
+//   setActive(on)    pauses or resumes rendering and the scene's clock and observers
 //   dispose()
 // onPick(key|null) fires when a person or desk (or empty floor) is clicked. Camera moves and
 // walking respect the system's reduced-motion setting.
@@ -92,9 +93,9 @@ const warmthAt = (timeZone, date = new Date()) => {
 // on the same canvas, which a canvas that WebGPU has claimed refuses (Orca on some Macs: "Cannot
 // read properties of null (reading 'getSupportedExtensions')"). Probing on a scratch canvas lets
 // us start WebGL 2 on a clean one instead.
-async function webgpuWorks() {
+async function webgpuWorks(signal) {
   try {
-    if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) return false
+    if (!navigator.gpu || !(await navigator.gpu.requestAdapter()) || signal.aborted) return false
     return Boolean(document.createElement('canvas').getContext('webgpu'))
   } catch {
     return false
@@ -103,8 +104,9 @@ async function webgpuWorks() {
 
 // A GPU renderer: WebGPU when it works, else WebGL 2, and if that still fails, WebGL 2 without
 // antialiasing. Each failure is logged.
-async function createRenderer() {
-  const gpu = await webgpuWorks()
+async function createRenderer(signal) {
+  const gpu = await webgpuWorks(signal)
+  signal.throwIfAborted()
   if (!gpu) console.warn('[hq] WebGPU is not usable here; using WebGL 2')
   const attempts = [
     ...(gpu ? [['WebGPU', { antialias: true, alpha: true }]] : []),
@@ -113,23 +115,114 @@ async function createRenderer() {
   ]
   let last
   for (const [label, options] of attempts) {
-    const renderer = new THREE.WebGPURenderer(options)
+    let renderer
     try {
+      renderer = new THREE.WebGPURenderer(options)
       await renderer.init()
+      signal.throwIfAborted()
       return renderer
     } catch (error) {
+      if (renderer) await disposeRenderer(renderer)
+      signal.throwIfAborted()
       last = error
       console.warn(`[hq] graphics (${label}) failed:`, error?.message ?? error)
-      try {
-        renderer.dispose()
-      } catch {}
     }
   }
   throw new Error(`This Orca gave the panel no usable graphics (neither WebGPU nor WebGL 2): ${last?.message ?? last}`)
 }
 
-export async function createOffice(host, { onPick, onHover } = {}) {
-  const layout = await (await fetch('./assets/office/layout.json')).json()
+async function disposeRenderer(renderer) {
+  const loseContext = renderer.backend.isWebGLBackend && renderer.getContext()?.getExtension('WEBGL_lose_context')
+  try {
+    await renderer.dispose()
+  } catch (error) {
+    if (renderer.initialized) console.warn('[hq] renderer disposal failed', error)
+  } finally {
+    loseContext?.loseContext?.()
+    renderer.domElement.remove()
+  }
+}
+
+export async function createOffice(host, { onPick, onHover, signal }) {
+  const response = await fetch('./assets/office/layout.json', { signal })
+  if (!response.ok) throw new Error(`Office layout unavailable (${response.status})`)
+  const layout = await response.json()
+  signal.throwIfAborted()
+  const renderer = await createRenderer(signal)
+  const roots = new Set()
+  const textures = new Set()
+  const cleanups = [() => disposeRenderer(renderer), () => disposeSceneResources(roots, textures)]
+  let disposed = false
+  const dispose = async () => {
+    if (disposed) return
+    disposed = true
+    await Promise.all(cleanups.reverse().map(async (cleanup) => {
+      try {
+        await cleanup()
+      } catch (error) {
+        console.warn('[hq] office cleanup failed', error)
+      }
+    }))
+  }
+  // Image and model loads already in progress can still finish after a sibling load fails.
+  const ownRoot = (root) => {
+    if (disposed) disposeSceneResources([root], new Set())
+    else roots.add(root)
+    return root
+  }
+  const ownTexture = (texture) => {
+    if (disposed) texture.dispose()
+    else textures.add(texture)
+    return texture
+  }
+  const manager = new THREE.LoadingManager()
+  const abortLoads = () => manager.abort()
+  signal.addEventListener('abort', abortLoads, { once: true })
+  try {
+    signal.throwIfAborted()
+    const [kit, hubBuilders] = await Promise.all([
+      loadKit(renderer, manager, ownRoot, ownTexture, signal),
+      import('./hub-interior.js'),
+    ])
+    signal.throwIfAborted()
+    const castKit = await loadCast(kit.gltf, ownRoot, signal)
+    signal.throwIfAborted()
+    const office = buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hubBuilders, ownRoot, cleanups })
+    return { ...office, dispose }
+  } catch (error) {
+    abortLoads()
+    await dispose()
+    throw error
+  } finally {
+    signal.removeEventListener('abort', abortLoads)
+  }
+}
+
+function disposeSceneResources(roots, textures) {
+  const visited = new Set()
+  const geometries = new Set()
+  const materials = new Set()
+  for (const root of roots) {
+    root.traverse((object) => {
+      if (visited.has(object)) return
+      visited.add(object)
+      if (object.geometry) geometries.add(object.geometry)
+      if (object.material) {
+        for (const material of [object.material].flat()) materials.add(material)
+      }
+      if (object.isInstancedMesh) object.dispose()
+      if (object.isSkinnedMesh) object.skeleton.dispose()
+    })
+  }
+  for (const material of materials) {
+    for (const value of Object.values(material)) if (value?.isTexture) textures.add(value)
+    material.dispose()
+  }
+  for (const geometry of geometries) geometry.dispose()
+  for (const texture of textures) texture.dispose()
+}
+
+function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hubBuilders, ownRoot, cleanups }) {
   const newYorkFloor = {
     entrance: vec(layout.floor.entrance),
     aisles: layout.floor.aisles,
@@ -138,7 +231,6 @@ export async function createOffice(host, { onPick, onHover } = {}) {
   }
   const newYorkDesks = layout.benches.rows.flatMap((z) => layout.benches.xs.map((x) => ({ x, z, yaw: Math.PI })))
 
-  const renderer = await createRenderer()
   renderer.setClearColor(0x000000, 0)
   const FULL_PIXEL_RATIO = Math.min(devicePixelRatio, 1.5)
   renderer.setPixelRatio(FULL_PIXEL_RATIO)
@@ -149,39 +241,56 @@ export async function createOffice(host, { onPick, onHover } = {}) {
   renderer.shadowMap.type = THREE.PCFShadowMap
   host.appendChild(renderer.domElement)
 
-  const scene = new THREE.Scene()
+  const scene = ownRoot(new THREE.Scene())
   const pmrem = new THREE.PMREMGenerator(renderer)
   const environment = new RoomEnvironment()
-  const environmentTarget = pmrem.fromScene(environment, 0.04)
-  scene.environment = environmentTarget.texture
-  environment.dispose()
-  pmrem.dispose()
+  try {
+    const environmentTarget = pmrem.fromScene(environment, 0.04)
+    scene.environment = environmentTarget.texture
+    cleanups.push(() => environmentTarget.dispose())
+  } finally {
+    environment.dispose()
+    pmrem.dispose()
+  }
   scene.environmentIntensity = 0.5
 
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, VIEW_DISTANCE * 3)
 
-  const [kit, { buildHubInterior, buildLoftExecutiveOffice, EXECUTIVE_DESK }] = await Promise.all([
-    loadKit(renderer, layout),
-    import('./hub-interior.js'),
-  ])
+  const { buildHubInterior, buildLoftExecutiveOffice, EXECUTIVE_DESK } = hubBuilders
   const newYork = new THREE.Group()
   newYork.add(kit.room, kit.surround, kit.props)
   const loftExecutive = buildLoftExecutiveOffice()
   newYork.add(loftExecutive.group)
+  cleanups.push(() => {
+    loftExecutive.group.removeFromParent()
+    loftExecutive.dispose()
+  })
   const streetView = buildOutside(newYork, kit, layout)
   const storeyHeight = -layout.room.facadeBottom
   const newYorkFacade = extendFacade(kit.surround, storeyHeight)
+  cleanups.push(() => newYorkFacade.dispose())
   let extraStoreys = 0
   scene.add(newYork)
   const { sun, hemi } = buildLight(scene, layout)
+  let active = false
   let activeInterior = null
   let hubRequest = 0
+  cleanups.push(() => {
+    ++hubRequest
+    activeInterior?.group.removeFromParent()
+    activeInterior?.dispose()
+  })
   // One transparent canvas reused by every hub's window panes; its geometry is rebuilt per hub.
   const weatherCanvas = Object.assign(document.createElement('canvas'), { width: 768, height: 360 })
   const weatherTexture = new THREE.CanvasTexture(weatherCanvas)
   weatherTexture.colorSpace = THREE.SRGBColorSpace
   const weatherMaterial = new THREE.MeshBasicMaterial({ map: weatherTexture, transparent: true, depthWrite: false, toneMapped: false })
   let weather = null
+  cleanups.push(() => {
+    weather?.dispose()
+    weatherTexture.dispose()
+    weatherMaterial.dispose()
+  })
   let weatherType = hubById(DEFAULT_HUB).weather
   let showWeather = true
   const buildWeather = () => {
@@ -200,7 +309,13 @@ export async function createOffice(host, { onPick, onHover } = {}) {
       const image = await new THREE.ImageLoader().loadAsync(skyline)
       if (request !== hubRequest) return
       const interior = buildHubInterior(id, layout, kit.chair)
-      const windows = buildHubWindows(interior.group, layout.room, interior.windows, image)
+      let windows
+      try {
+        windows = buildHubWindows(interior.group, layout.room, interior.windows, image)
+      } catch (error) {
+        interior.dispose()
+        throw error
+      }
       const facade = extendFacade(interior.facade, storeyHeight)
       next = {
         group: interior.group,
@@ -255,8 +370,8 @@ export async function createOffice(host, { onPick, onHover } = {}) {
   ceoDesk.show('done')
   ceoDesk.chair('seated')
   const pickableDesks = [...desks, ceoDesk]
-  const castKit = await loadCast(kit.gltf)
   const cast = createCast(scene, castKit, newYorkFloor)
+  cleanups.push(() => cast.dispose())
   let castRoster = new Map()
   const CEO = { key: 'you', state: 'working', reservedSeat: ceoDesk.seat }
   const CEO_TAG = { key: CEO.key, state: CEO.state, kind: 'you', label: 'CEO', title: 'Executive Office' }
@@ -314,11 +429,14 @@ export async function createOffice(host, { onPick, onHover } = {}) {
     document.documentElement.classList.toggle('dim', d < 1)
     sun.shadow.needsUpdate = true
   }
-  const clock = setInterval(applyDaylight, 60000)
 
   // The optional Christmas tree, built the first time it is shown and moved to each office's
   // own clear corner (hubs.js `tree`) when the office changes.
   let tree = null
+  cleanups.push(() => {
+    tree?.group.removeFromParent()
+    tree?.dispose()
+  })
   let showTree = false
   let spot = hubById(DEFAULT_HUB).tree
   const placeTree = () => {
@@ -337,11 +455,12 @@ export async function createOffice(host, { onPick, onHover } = {}) {
   let saver = false
   let degraded = 0
   let pipeline = buildPipeline(renderer, scene, camera, true)
+  cleanups.push(() => pipeline.dispose())
   const applyQuality = () => {
     renderer.setPixelRatio(saver || degraded >= 2 ? 1 : FULL_PIXEL_RATIO)
     pipeline.dispose()
     pipeline = buildPipeline(renderer, scene, camera, !saver && degraded < 1)
-    pipeline.render()
+    if (active) pipeline.render()
   }
 
   // Name tags: one pill per agent, pinned above the head every frame by a thin stem. When pills
@@ -350,6 +469,7 @@ export async function createOffice(host, { onPick, onHover } = {}) {
   const tagLayer = document.createElement('div')
   tagLayer.className = 'tags'
   host.appendChild(tagLayer)
+  cleanups.push(() => tagLayer.remove())
   const tags = new Map() // key -> { tag, agent, w, h }
   let tagMode = 'all'
   let tagLabel = 'agent'
@@ -363,6 +483,7 @@ export async function createOffice(host, { onPick, onHover } = {}) {
       if (entry) (entry.w = box.inlineSize), (entry.h = box.blockSize)
     }
   })
+  cleanups.push(() => sizes.disconnect())
   const viewOf = ({ agent }) => {
     if (agent.key === 'you') {
       return { ...agent, main: 'You', sub: 'The CEO', ceo: true }
@@ -569,6 +690,7 @@ export async function createOffice(host, { onPick, onHover } = {}) {
     applyFocus()
   }
   const fit = () => {
+    if (!active) return
     const w = Math.max(host.clientWidth, 1)
     const h = Math.max(host.clientHeight, 1)
     const resized = w !== framedWidth || h !== framedHeight
@@ -715,6 +837,7 @@ export async function createOffice(host, { onPick, onHover } = {}) {
   let slowFor = 0
   let steppedAt = 0
   const frame = (now) => {
+    if (!active) return
     const gap = now - last
     pending += Math.min(0.1, gap / 1000)
     last = now
@@ -754,17 +877,35 @@ export async function createOffice(host, { onPick, onHover } = {}) {
     last = performance.now()
     lag = 1000 / 60
     slowFor = 0
+    pending = 0
     renderer.setAnimationLoop(on ? frame : null)
   }
-  const onScreen = new IntersectionObserver((entries) => run(entries.at(-1).isIntersecting))
-  onScreen.observe(host)
-  run(true)
-
+  const onScreen = new IntersectionObserver((entries) => run(active && entries.at(-1).isIntersecting))
   const resize = new ResizeObserver(fit)
-  resize.observe(host)
-  fit()
+  let clock
+  const setActive = (on) => {
+    if (active === on) return
+    active = on
+    if (on) {
+      applyDaylight(true)
+      clock = setInterval(applyDaylight, 60000)
+      fit()
+      resize.observe(host)
+      onScreen.observe(host)
+      run(true)
+    } else {
+      ++hubRequest
+      down = null
+      run(false)
+      clearInterval(clock)
+      resize.disconnect()
+      onScreen.disconnect()
+    }
+  }
+  cleanups.push(() => setActive(false))
 
   return {
+    setActive,
     setAgents,
     deskOf: (key) => (seatOf.has(key) ? desks.indexOf(seatOf.get(key)) + 1 : null),
     setHub,
@@ -823,61 +964,19 @@ export async function createOffice(host, { onPick, onHover } = {}) {
         applyQuality()
       }
     },
-    dispose() {
-      clearInterval(clock)
-      loftExecutive.dispose()
-      tree?.dispose()
-      weather?.dispose()
-      weatherTexture.dispose()
-      weatherMaterial.dispose()
-      onScreen.disconnect()
-      run(false)
-      resize.disconnect()
-      sizes.disconnect()
-      ++hubRequest
-      cast.dispose()
-      if (activeInterior) {
-        scene.remove(activeInterior.group)
-        activeInterior.dispose()
-      }
-      newYorkFacade.dispose()
-      pipeline.dispose()
-      const geometries = new Set()
-      const materials = new Set()
-      const textures = new Set([kit.sky, kit.glow, ...kit.screens])
-      for (const root of [scene, kit.chair, ...castKit.avatars.map((avatar) => avatar.scene)]) {
-        root.traverse((object) => {
-          if (object.geometry) geometries.add(object.geometry)
-          if (object.material) {
-            for (const material of [object.material].flat()) materials.add(material)
-          }
-          if (object.isInstancedMesh) object.dispose()
-          if (object.isSkinnedMesh) object.skeleton.dispose()
-        })
-      }
-      for (const material of materials) {
-        for (const value of Object.values(material)) if (value?.isTexture) textures.add(value)
-        material.dispose()
-      }
-      for (const geometry of geometries) geometry.dispose()
-      for (const texture of textures) texture.dispose()
-      environmentTarget.dispose()
-      renderer.dispose()
-      renderer.domElement.remove()
-      tagLayer.remove()
-    },
   }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Assets
 
-async function loadKit(renderer, layout) {
-  const textures = new THREE.TextureLoader()
-  const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+async function loadKit(renderer, manager, ownRoot, ownTexture, signal) {
+  const textures = new THREE.TextureLoader(manager)
+  const gltf = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder)
   const anisotropy = renderer.getMaxAnisotropy()
   const model = async (path, shadows = true) => {
     const { scene } = await gltf.loadAsync(path)
+    ownRoot(scene)
     scene.traverse((o) => {
       if (o.isMesh) o.castShadow = o.receiveShadow = shadows
     })
@@ -888,10 +987,11 @@ async function loadKit(renderer, layout) {
     model('./assets/office/surround.gltf', false),
     model('./assets/office/props.gltf'),
     model('./assets/models/task_chair.gltf'),
-    textures.loadAsync('./assets/office/lightmap.jpg'),
-    textures.loadAsync('./assets/office/surround_lightmap.jpg'),
-    new THREE.ImageLoader().loadAsync('./assets/cities/new-york.svg'),
+    textures.loadAsync('./assets/office/lightmap.jpg').then(ownTexture),
+    textures.loadAsync('./assets/office/surround_lightmap.jpg').then(ownTexture),
+    new THREE.ImageLoader(manager).loadAsync('./assets/cities/new-york.svg'),
   ])
+  signal.throwIfAborted()
   // Each baked group's lightmap rides its second UV set, in glTF's orientation.
   const bakeLit = (group, map) => {
     map.channel = 1
@@ -909,7 +1009,7 @@ async function loadKit(renderer, layout) {
   }
   bakeLit(room, lightmap)
   bakeLit(surround, surroundLightmap)
-  const sky = cityTexture(skyline)
+  const sky = ownTexture(cityTexture(skyline))
   sky.anisotropy = anisotropy
   return {
     gltf,
@@ -918,8 +1018,8 @@ async function loadKit(renderer, layout) {
     props,
     chair,
     sky,
-    screens: [0, 1, 2].map((seed) => screenTexture(seed, anisotropy)),
-    glow: glowTexture(),
+    screens: [0, 1, 2].map((seed) => ownTexture(screenTexture(seed, anisotropy))),
+    glow: ownTexture(glowTexture()),
     deskSignal: {
       geometry: new THREE.BoxGeometry(0.033, 0.016, 1.24),
       material: new THREE.MeshStandardMaterial({ color: 0x2e8aff, emissive: 0x2070ef, emissiveIntensity: 1.6 }),

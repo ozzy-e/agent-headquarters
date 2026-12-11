@@ -81,10 +81,11 @@ const BREAKS = {
   mingle: { stay: [14000, 22000], move: 0.9, join: 6 },
 }
 
-export async function loadCast(gltf) {
+export async function loadCast(gltf, ownRoot, signal) {
   const avatars = await Promise.all(
     [...AVATARS, ...CEO_MODELS].map(async (name) => {
       const { scene } = await gltf.loadAsync(`./assets/people/${name}.gltf`)
+      ownRoot(scene)
       scene.traverse((o) => {
         if (!o.isMesh) return
         o.castShadow = true
@@ -98,10 +99,12 @@ export async function loadCast(gltf) {
   )
   const motion = {}
   for (const gender of ['m', 'f']) {
+    signal.throwIfAborted()
     motion[gender] = Object.fromEntries(
       await Promise.all(
         CLIPS.map(async (id) => {
-          const { animations } = await gltf.loadAsync(`./assets/motion/${gender}_${id}.gltf`)
+          const { animations, scene } = await gltf.loadAsync(`./assets/motion/${gender}_${id}.gltf`)
+          ownRoot(scene)
           const clip = animations[0]
           clip.name = id
           return [id, clip]
@@ -112,6 +115,7 @@ export async function loadCast(gltf) {
   // Measure each rig's clips once: where the pelvis is at key moments, and how fast the walk is.
   // Clips also carry facial and nub bones the avatars do not have; drop those tracks. Keep every
   // node the avatar has: the biped root (Bip01) is not a bone but carries the root motion.
+  signal.throwIfAborted()
   const metrics = {}
   for (const gender of ['m', 'f']) {
     const sample = avatars.find((a) => a.gender === gender)
