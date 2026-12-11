@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { createSourceRoster } from './source-roster.js'
 
 const CLI_TIMEOUT = 8000
 const SERVERS_TTL = 60000 // re-read the paired servers this often
@@ -40,32 +41,40 @@ export function runOrca(args, signal) {
 export function createServerReader(run = runOrca, log = () => {}) {
   let servers = []
   let serversAt = -Infinity
+  const update = createSourceRoster('server')
   const listServers = async (signal) => {
     if (Date.now() - serversAt < SERVERS_TTL) return servers
-    try {
-      const { environments = [] } = await run(['environment', 'list'], signal)
-      servers = environments.map((env) => env.name ?? env.id).filter(Boolean)
-    } catch (error) {
-      log(`environment list: ${error?.message ?? error}`)
-      servers = []
-    }
+    const { environments } = await run(['environment', 'list'], signal)
+    signal?.throwIfAborted()
+    servers = environments.map((env) => env.name ?? env.id).filter(Boolean)
     serversAt = Date.now()
     return servers
   }
   return async function readServers(signal) {
-    const names = await listServers(signal)
+    let names
+    try {
+      names = await listServers(signal)
+    } catch (error) {
+      signal?.throwIfAborted()
+      log(`environment list: ${error?.message ?? error}`)
+      const roster = update([], false)
+      roster.sources.push({ kind: 'server-discovery', id: 'paired', label: 'Paired host discovery', stale: true })
+      return { servers, ...roster }
+    }
     const perServer = await Promise.all(
       names.map(async (server) => {
+        let agents = null
         try {
-          const { agents = [] } = await run(['agent', 'list', '--environment', server], signal)
-          return agents.filter((agent) => agent.agent).map((agent) => toOfficeAgent(server, agent))
+          const answer = await run(['agent', 'list', '--environment', server], signal)
+          agents = answer.agents.filter((agent) => agent.agent).map((agent) => toOfficeAgent(server, agent))
         } catch (error) {
           log(`agent list --environment ${server}: ${error?.message ?? error}`)
-          return []
         }
+        return { id: server, label: server, agents }
       }),
     )
-    return { servers: names, agents: perServer.flat() }
+    signal?.throwIfAborted()
+    return { servers: names, ...update(perServer, true) }
   }
 }
 

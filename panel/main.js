@@ -16,6 +16,7 @@ let tab = null // 'agents' | 'settings' | null: which panel of the control bar i
 let currentWing = null
 let rosterQuery = ''
 let rosterState = 'all'
+let rosterIncomplete = false
 let activity = []
 let activityId = 0
 
@@ -82,11 +83,12 @@ const makeRow = (key) => {
     el,
     set(agent) {
       el.className = 'row' + (key === selected ? ' selected' : '')
-      dot.className = `dot ${agent.state}`
-      status.className = `row-status ${agent.state}`
+      dot.className = agent.stale ? 'dot' : `dot ${agent.state}`
+      status.className = agent.stale ? 'row-status' : `row-status ${agent.state}`
       setText(name, agent.title)
       const wait = needsYou(agent.state) ? ` · ${sinceShort(agent.since)}` : ''
-      setText(status, (agent.state === 'blocked' ? 'Blocked' : STATE_TEXT[agent.state]) + wait)
+      const state = agent.state === 'blocked' ? 'Blocked' : STATE_TEXT[agent.state]
+      setText(status, agent.stale ? `Last seen: ${state}` : state + wait)
       setText(sub, [agent.label, agent.workspace].filter(Boolean).join(' · '))
       const number = office?.deskOf(key)
       setText(desk, number ? `Desk ${number}` : 'No desk')
@@ -113,6 +115,7 @@ const visibleAgents = (sorted) => {
   const query = rosterQuery.trim().toLowerCase()
   return sorted.filter(
     (a) =>
+      !(rosterState === 'needs' && a.stale) &&
       STATE_FILTER[rosterState](a.state) &&
       (!currentWing || a.workspace === currentWing) &&
       (!query || [a.title, a.label, a.workspace, a.branch].some((text) => text?.toLowerCase().includes(query))),
@@ -144,7 +147,8 @@ const renderRoster = (sorted) => {
   setText(rosterSummary, `${shown.length} of ${sorted.length} agents`)
   rosterClear.hidden = !rosterQuery && !currentWing && rosterState === 'all'
   if (!shown.length) {
-    emptyRoster.textContent = sorted.length ? 'No agents match these filters.' : 'No agents running. The desks are ready.'
+    emptyRoster.textContent = sorted.length ? 'No agents match these filters.' :
+      rosterIncomplete ? 'No agents available to show.' : 'No agents running. The desks are ready.'
     return rosterList.replaceChildren(emptyRoster)
   }
   emptyRoster.remove()
@@ -209,19 +213,19 @@ const renderDetail = () => {
   const [where, status] = detail.querySelectorAll('.meta')
   setText(detail.querySelector('.title'), agent.title)
   setText(where, [agent.label, agent.workspace, agent.branch].filter(Boolean).join(' · '))
-  status.firstChild.className = `dot ${agent.state}`
-  setText(status.lastChild, `${STATE_TEXT[agent.state]} · ${since(agent.since)}`)
+  status.firstChild.className = agent.stale ? 'dot' : `dot ${agent.state}`
+  setText(status.lastChild, agent.stale ? `Last seen: ${STATE_TEXT[agent.state]}` : `${STATE_TEXT[agent.state]} · ${since(agent.since)}`)
   openButton.hidden = !canOpen(agent)
 }
 
 // "N need you" is a button: each press selects the next agent that needs you, longest waiting
 // first, so a glance at the bar and a click find who is stuck.
 const tally = () => {
-  const count = (test) => agents.filter((a) => test(a.state)).length
+  const count = (test) => agents.filter((a) => !a.stale && test(a.state)).length
   return { working: count(STATE_FILTER.working), needs: count(needsYou), done: count(STATE_FILTER.done) }
 }
 const nextNeedingYou = () => {
-  const needing = agents.filter((a) => needsYou(a.state)).sort((a, b) => a.since - b.since)
+  const needing = agents.filter((a) => !a.stale && needsYou(a.state)).sort((a, b) => a.since - b.since)
   const at = needing.findIndex((a) => a.key === selected)
   return needing[(at + 1) % needing.length]
 }
@@ -320,10 +324,15 @@ const TICKER_SIZE = 3
 const ticker = $('ticker')
 const ticks = new Map() // activity id -> element
 const noteActivity = (next) => {
-  const before = new Map(agents.map((a) => [a.key, a.state]))
+  const before = new Map(agents.map((a) => [a.key, a]))
+  const staleKeys = new Set(next.filter((a) => a.stale).map((a) => a.key))
+  activity = activity.filter((item) => !staleKeys.has(item.key))
   const at = Date.now()
   for (const agent of next) {
-    const was = before.get(agent.key)
+    const prior = before.get(agent.key)
+    // Losing coverage or regaining it is not an observed agent transition.
+    if (agent.stale || prior?.stale) continue
+    const was = prior?.state
     let what = null
     if (was === undefined) what = 'joined'
     else if (needsYou(agent.state) && !needsYou(was)) what = agent.state === 'blocked' ? 'is blocked' : 'needs you'
@@ -474,12 +483,25 @@ addEventListener('keydown', (e) => {
 // Keep "for 3 min" honest while the panel is open.
 setInterval(() => selected && renderDetail(), 30000)
 
+const renderSourceHealth = (sources) => {
+  const unavailable = sources.filter((s) => s.stale).map((s) => {
+    const label = s.kind === 'workspace' ? `Workspace “${s.label || s.id}”`
+      : s.kind === 'server' ? `Paired host “${s.label || s.id}”` : s.label
+    return Number.isFinite(s.updatedAt) ? `${label} (last updated ${new Date(s.updatedAt).toLocaleString()})` : label
+  })
+  rosterIncomplete = unavailable.length > 0
+  const message = rosterIncomplete ? `Not live: ${unavailable.join(', ')}.` : ''
+  const fallback = sources.some((s) => s.kind === 'focused' && !s.stale) ? ' Using focused workspace fallback.' : ''
+  setText($('source-health'), (message + fallback).trim())
+}
+
 // The office places everyone on its first sync, so it must not sync before the roster loads.
 let loaded = false
-watchAgents((next) => {
+watchAgents((next, sources = []) => {
   if (loaded) noteActivity(next)
   agents = next
   loaded = true
+  renderSourceHealth(sources)
   renderTicker()
   if (selected && selected !== 'you' && !agents.some((a) => a.key === selected)) choose(null)
   office?.setAgents(agents)
