@@ -32,7 +32,7 @@ Screenshots use example agent data.
 ## Requirements
 
 - Orca 1.4.248 or later, running the desktop app.
-- A graphics device and runtime supporting WebGPU or WebGL 2.
+- The 3D **Office** requires WebGPU or WebGL 2. **Roster** does not require graphics support.
 
 ## Install
 
@@ -78,9 +78,11 @@ server's agents for you (see [Access and privacy](#access-and-privacy)).
   a compact card with the task, project, branch and wait time.
 - Select a person, desk, or roster entry to see details; in the roster, arrow keys, Home and End
   move between agents. Press Escape or use × to close them.
-- The **Agents** tab shows the live roster. Search by name or task, filter by state, and choose a
-  workspace to show one wing. With more than twelve agents, those without a desk hot-desk in the
-  lounge and café while seats last; the roster lists everyone either way. Desk signals and tags
+- Use **Office / Roster** to switch between the 3D floor and a full-panel, scrollable roster.
+  Headquarters remembers your view, and a panel opened in Roster does not load the 3D scene.
+  The **Agents** tab opens the same list temporarily in Office. Search by name or task, filter by
+  state, and choose a workspace to show one wing. With more than twelve agents, those without a
+  desk hot-desk in the lounge and café while seats last; the roster lists everyone either way. Desk signals and tags
   carry the same state glyphs as the roster.
 - A short activity line shows recent joins and state changes.
 - When an agent starts needing you, a desktop notification names its task and workspace (switch it

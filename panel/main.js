@@ -1,7 +1,7 @@
 import { watchAgents } from './agents.js'
 import { canOpenAgent, openAgentInOrca } from './agent-focus.js'
 import { createAttentionQueue, elapsedState, needsYou } from './attention-queue.js'
-import { createOffice } from './office.js'
+import { createOfficeLifecycle } from './office-lifecycle.js'
 import { graphicsReport } from './graphics-report.js'
 import { DEFAULT_HUB, HUBS, hubById } from './hubs.js'
 import { createTag, tagText } from './tags.js'
@@ -13,8 +13,10 @@ const ORDER = { waiting: 0, blocked: 0, working: 1, done: 2 }
 const $ = (id) => document.getElementById(id)
 let agents = []
 let selected = null
-let office = null
-let tab = null // 'attention' | 'agents' | 'settings' | null: which panel of the control bar is open
+let office = null // only while the scene is available and Office is selected
+let officeFailure = null
+let mode = 'office'
+let tab = null // 'attention' | 'agents' | 'settings' | null
 let selectedFromAttention = false
 let currentWing = null
 let rosterQuery = ''
@@ -25,6 +27,10 @@ let activityId = 0
 
 // Settings live in localStorage when the panel may use it, else for this session only.
 const SETTINGS_KEY = 'hq.settings'
+const MODE_KEY = 'hq.mode'
+try {
+  if (localStorage.getItem(MODE_KEY) === 'roster') mode = 'roster'
+} catch {}
 const CHOICES = {
   tags: ['all', 'active', 'off'],
   tagLabel: ['agent', 'task', 'project'],
@@ -66,8 +72,7 @@ try {
 } catch {}
 
 // The roster rows and the detail card are built once and updated in place, so a status event
-// does not throw away the row or button that has keyboard focus. The roster is only touched while
-// it is open.
+// does not throw away the row or button that has keyboard focus.
 const setText = (el, text) => {
   if (el.textContent !== text) el.textContent = text
 }
@@ -94,7 +99,7 @@ const makeRow = (key) => {
       setText(status, agent.stale ? `Last seen: ${state}` : state + wait)
       setText(sub, [agent.label, agent.workspace].filter(Boolean).join(' · '))
       const number = office?.deskOf(key)
-      setText(desk, number ? `Desk ${number}` : 'No desk')
+      setText(desk, office ? (number ? `Desk ${number}` : 'No desk') : '')
     },
   }
 }
@@ -150,7 +155,7 @@ const renderRoster = (sorted) => {
   rosterClear.hidden = !rosterQuery && !currentWing && rosterState === 'all'
   if (!shown.length) {
     emptyRoster.textContent = sorted.length ? 'No agents match these filters.' :
-      rosterIncomplete ? 'No agents available to show.' : 'No agents running. The desks are ready.'
+      rosterIncomplete ? 'No agents available to show.' : 'No agents running.'
     return rosterList.replaceChildren(emptyRoster)
   }
   emptyRoster.remove()
@@ -181,8 +186,14 @@ const renderRoster = (sorted) => {
 const detail = $('detail')
 detail.innerHTML = `<button type="button" class="close" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div><button type="button" class="open-orca" hidden>Open in Orca</button><button type="button" class="back">Back to floor</button>`
 const detailClose = detail.querySelector('.close')
-detailClose.onclick = () => choose(null)
-detail.querySelector('.back').onclick = () => choose(null)
+const detailBack = detail.querySelector('.back')
+detailClose.onclick = () => {
+  const row = rows.get(selected)?.el
+  const fromAttention = selectedFromAttention
+  choose(null)
+  if (!fromAttention && fullRoster()) (row?.isConnected ? row : rosterSearch).focus()
+}
+detailBack.onclick = () => choose(null)
 const openButton = detail.querySelector('.open-orca')
 const canOpenInOrca = (agent) => canOpenAgent(agent, orca.api)
 const openInOrca = async (agent) => {
@@ -202,6 +213,7 @@ openButton.onclick = async () => {
   detailFeedbackTimer = setTimeout(() => setText(openButton, 'Open in Orca'), 2500)
 }
 const renderDetail = () => {
+  detailBack.hidden = !office
   if (tab === 'attention') return detail.classList.remove('open')
   if (selected === 'you') {
     const [where, status] = detail.querySelectorAll('.meta')
@@ -242,15 +254,25 @@ const attention = createAttentionQueue({
   onOpen: openInOrca,
   onTour: (key) => choose(key, true),
 })
+const fullRoster = () => mode === 'roster' || officeFailure !== null
 const render = () => {
   setText($('working-count'), `${agents.filter((agent) => !agent.stale && agent.state === 'working').length} working`)
   setText($('done-count'), `${agents.filter((agent) => !agent.stale && agent.state === 'done').length} done`)
   attention.render(agents, { visible: tab === 'attention', hasOffice: Boolean(office), selected })
 
+  const roster = fullRoster()
+  document.body.classList.toggle('roster-mode', roster)
+  $('mode-office').setAttribute('aria-pressed', String(mode === 'office'))
+  $('mode-roster').setAttribute('aria-pressed', String(mode === 'roster'))
+  document.body.classList.toggle('office-ready', !!office)
+  $('tab-agents').hidden = roster
+  $('office-location').hidden = roster
+  $('office').hidden = roster
+  $('backdrop').hidden = roster
   for (const name of ['agents', 'settings']) $(`tab-${name}`).setAttribute('aria-expanded', String(tab === name))
-  $('roster').hidden = tab !== 'agents'
+  $('roster').hidden = tab === 'attention' || (!roster && tab !== 'agents')
   $('settings').hidden = tab !== 'settings'
-  if (tab === 'agents') renderRoster([...agents].sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.since - a.since))
+  if (!$('roster').hidden) renderRoster([...agents].sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.since - a.since))
   renderDetail()
 }
 
@@ -263,8 +285,8 @@ const choose = (key, cinematic = false) => {
   }
   selected = key
   office?.select(key, cinematic)
-  // Keep the floor visible behind the detail card.
-  if (key) tab = null
+  // The full roster stays in place when a row opens its detail card.
+  if (key && !fullRoster()) tab = null
   render()
   if (restoreFocus) attentionTrigger.focus()
 }
@@ -370,7 +392,7 @@ const renderTicker = () => {
 
 const inspect = $('inspect')
 const showInspect = (info) => {
-  if (!info || tab) {
+  if (!info || tab || fullRoster()) {
     inspect.hidden = true
     return
   }
@@ -386,7 +408,8 @@ const showInspect = (info) => {
 const form = $('settings')
 const hubPicker = $('hubs')
 const hubDetails = $('hub-details')
-let activeHub = hubById(DEFAULT_HUB)
+let activeHub = null
+let hubChange = null
 for (const hub of HUBS) {
   const tile = document.createElement('label')
   tile.className = 'hub'
@@ -397,31 +420,35 @@ for (const hub of HUBS) {
   tile.querySelector('small').textContent = hub.region
   hubPicker.append(tile)
 }
-const showHub = (hub) => {
+const showHub = () => {
+  const hub = hubById(settings.hub)
   form.elements.hub.value = hub.id
   hubDetails.textContent = `${hub.shortName} is known for ${hub.knownFor}.`
-  const backdrop = $('hub-backdrop')
-  if (backdrop.getAttribute('src') !== hub.skyline) backdrop.src = hub.skyline
+  const shown = activeHub ?? (office ? hubById(DEFAULT_HUB) : hub)
+  $('office-location').textContent = shown.shortName
+  // CSS preview art is also gated by the active Office scene (see .office-ready .hub).
+  if (office && $('hub-backdrop').getAttribute('src') !== shown.skyline) $('hub-backdrop').src = shown.skyline
 }
-showHub(activeHub)
+showHub()
 
-const switchHub = async (hub, force = false) => {
-  if (hub.id === activeHub.id && !force) return
-  hubPicker.disabled = true
+const syncHub = async () => {
+  const scene = office
+  const hub = hubById(settings.hub)
+  if (!scene || (hub === activeHub && !hubChange)) return
+  const change = (hubChange = {})
   hubDetails.textContent = `Moving to ${hub.shortName}…`
   try {
-    await office.setHub(hub)
-    activeHub = hub
-    settings.hub = hub.id
-    $('office-location').textContent = hub.shortName
-    saveSettings()
-    render()
+    await scene.setHub(hub)
+    if (hubChange === change) activeHub = hub
   } catch (error) {
+    if (hubChange !== change) return
     console.error('[hq] hub switch failed', error)
+    hubDetails.textContent = `Could not open ${hub.shortName}.`
+    return
   } finally {
-    showHub(activeHub)
-    hubPicker.disabled = false
+    if (hubChange === change) hubChange = null
   }
+  if (activeHub === hub && office === scene) showHub()
 }
 
 // The tag preview in Settings: three sample agents drawn with the real tag.
@@ -463,7 +490,12 @@ applyOptions()
 elements.notify.checked = true
 orca.storage.get('notify').then((value) => (elements.notify.checked = value !== false)).catch(() => {})
 form.addEventListener('change', (event) => {
-  if (event.target.name === 'hub') return switchHub(hubById(event.target.value))
+  if (event.target.name === 'hub') {
+    settings.hub = event.target.value
+    saveSettings()
+    showHub()
+    return void syncHub()
+  }
   if (event.target.name === 'notify') return void orca.storage.set('notify', elements.notify.checked).catch((error) => console.warn(`[hq] notification setting not saved (${error?.code ?? error})`))
   for (const key of Object.keys(CHOICES)) settings[key] = elements[key].value
   for (const key of SWITCHES) settings[key] = elements[key].checked
@@ -479,10 +511,14 @@ addEventListener('keydown', (e) => {
     attentionTrigger.focus()
     return
   }
+  const row = rows.get(selected)?.el
   const opener = tab && $(`tab-${tab}`)
+  const detailFocused = detail.contains(document.activeElement)
+  const fromAttention = selectedFromAttention
   tab = null
   choose(null)
-  opener?.focus()
+  if (opener && !opener.hidden) opener.focus()
+  else if (!fromAttention && detailFocused && fullRoster()) (row?.isConnected ? row : rosterSearch).focus()
 })
 // Keep elapsed times current without replacing a focused queue control.
 setInterval(() => {
@@ -514,30 +550,85 @@ watchAgents((next, sources = []) => {
   office?.setAgents(agents)
   render()
 })
-render()
 
-try {
-  office = await createOffice($('office'), { onPick: choose, onHover: showInspect })
-  applyOptions()
-  if (loaded) office.setAgents(agents)
-  await switchHub(hubById(settings.hub), true)
-  hubPicker.disabled = false
-  $('status').remove()
-  render()
-} catch (error) {
-  // The roster, counts and settings keep working without the 3D scene.
-  $('status').textContent = `The office could not open: ${error?.message ?? error}. The Agents tab still lists your team.`
-  console.error('[hq]', error)
-  render()
-  // Say why, in the browser's words, so a report carries the cause.
-  graphicsReport().then((report) => {
-    console.warn(`[hq] graphics report\n${report}`)
-    const pre = document.createElement('pre')
-    pre.textContent = report
-    pre.style.cssText = 'margin:10px 0 0;padding:8px 10px;max-width:92%;overflow:auto;white-space:pre-wrap;text-align:left;font:11px/1.4 ui-monospace,monospace;background:rgba(255,255,255,.7);border-radius:6px;user-select:text;pointer-events:auto'
-    const status = $('status')
-    status.style.gridAutoFlow = 'row'
-    status.style.alignContent = 'center'
-    status.append(pre)
-  })
+const status = $('office-status')
+const statusText = $('office-status-text')
+const retry = $('office-retry')
+const reportDetails = $('graphics-details')
+const setOfficeStatus = (message = '', failed = false) => {
+  status.hidden = !message
+  setText(statusText, message)
+  retry.hidden = !failed
+  reportDetails.hidden = true
+  reportDetails.open = false
+  $('graphics-report').textContent = ''
 }
+const lifecycle = createOfficeLifecycle({
+  async loadOffice(signal) {
+    const { createOffice } = await import('./office.js')
+    signal.throwIfAborted()
+    return createOffice($('office'), { onPick: choose, onHover: showInspect, signal })
+  },
+  onLoading() {
+    officeFailure?.abort()
+    officeFailure = null
+    setOfficeStatus('Opening the office…')
+    render()
+  },
+  onReady(scene) {
+    office = scene
+    officeFailure = null
+    setOfficeStatus()
+    showHub()
+    applyOptions()
+    if (loaded) scene.setAgents(agents)
+    scene.select(selected)
+    void syncHub()
+    render()
+  },
+  onError(error) {
+    office = null
+    activeHub = null
+    hubChange = null
+    const failure = (officeFailure = new AbortController())
+    console.error('[hq]', error)
+    setOfficeStatus(`The office could not open: ${error?.message ?? error}. Your roster is still available.`, true)
+    render()
+    // Say why in the browser's words, and discard reports for an office the user has left.
+    graphicsReport(failure.signal).then((report) => {
+      if (officeFailure !== failure) return
+      console.warn(`[hq] graphics report\n${report}`)
+      $('graphics-report').textContent = report
+      reportDetails.hidden = false
+    }).catch((error) => {
+      if (!failure.signal.aborted) console.warn('[hq] graphics report unavailable', error)
+    })
+  },
+})
+retry.onclick = () => {
+  $('mode-office').focus()
+  void lifecycle.retry()
+}
+const setMode = (next) => {
+  if (mode === next) return
+  mode = next
+  try {
+    localStorage.setItem(MODE_KEY, mode)
+  } catch {}
+  if (tab === 'agents') tab = null
+  if (mode === 'roster') {
+    lifecycle.setVisible(false)
+    office = null
+    hubChange = null
+    officeFailure?.abort()
+    officeFailure = null
+    inspect.hidden = true
+    setOfficeStatus()
+  }
+  render()
+  if (mode === 'office') lifecycle.setVisible(true)
+}
+$('mode-office').onclick = () => setMode('office')
+$('mode-roster').onclick = () => setMode('roster')
+render()
+lifecycle.setVisible(mode === 'office')
