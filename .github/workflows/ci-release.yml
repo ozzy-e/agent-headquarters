@@ -1,0 +1,78 @@
+name: Plugin CI and release tags
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Validate and test plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Set up Orca CLI
+        shell: bash
+        env:
+          ORCA_VERSION: '1.4.304'
+          ORCA_ARCHIVE_SHA256: '575ae9ba9e9cd4e9099000146a9082e8e7e9bbe5f150f230b824f13571e7f68c'
+        run: |
+          archive="$RUNNER_TEMP/orca-server-linux-x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-linux-x64.tar.gz" \
+            --output "$archive"
+          printf '%s  %s\n' "$ORCA_ARCHIVE_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/orca-server-${ORCA_VERSION}-linux-x64/bin" >> "$GITHUB_PATH"
+      - name: Validate manifest and run tests
+        shell: bash
+        run: |
+          orca-ide plugin validate .
+          orca-ide plugin check .
+          orca-ide plugin test .
+
+  tag:
+    name: Publish manifest version tag
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create missing version tag
+        shell: bash
+        run: |
+          version=$(jq -er '.version | select(type == "string")' orca-plugin.json)
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a stable release version (X.Y.Z); got $version" >&2
+            exit 1
+          fi
+          tag="v$version"
+          refs=$(git ls-remote --refs origin refs/heads/main "refs/tags/$tag")
+          if awk -v ref="refs/tags/$tag" '$2 == ref {found = 1} END {exit !found}' <<< "$refs"; then
+            echo "$tag already exists; it will not be moved."
+            exit 0
+          fi
+          main_sha=$(awk '$2 == "refs/heads/main" {print $1}' <<< "$refs")
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "main has advanced; its own CI run can publish the tag."
+            exit 0
+          fi
+          if ! git push origin "$GITHUB_SHA:refs/tags/$tag"; then
+            # Another successful run may have just created the same tag.
+            published=$(git ls-remote --refs origin "refs/tags/$tag")
+            if [[ "$published" != "$GITHUB_SHA"$'\t'"refs/tags/$tag" ]]; then
+              exit 1
+            fi
+          fi
+          echo "Published $tag at $GITHUB_SHA."
