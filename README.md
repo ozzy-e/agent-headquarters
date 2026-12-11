@@ -52,9 +52,14 @@ Orca shows the access the plugin asks for and prints an approval command ending 
 `--approve ap1-…`; review the source and grants, then run that command. The installed version is
 pinned to a commit: run the install again to update.
 
-Open **Agent Headquarters** in Orca's right sidebar, or run
-`orca plugin open ozzy-e.agent-headquarters` (`orca plugin list` shows the key of your copy). An
-open workspace is required.
+With a workspace open, choose **Open Agent Headquarters** in Orca's command palette. It opens
+HQ in the right sidebar even if another tab is selected, without taking OS focus. To assign a
+shortcut, search for **Open Agent Headquarters** under **Settings → Keyboard Shortcuts**. There
+is no default shortcut.
+
+You can also select **Agent Headquarters** in the right sidebar or run
+`orca plugin open ozzy-e.agent-headquarters --panel office` (`orca plugin list` shows the key of
+your copy).
 
 If your agents run on an Orca server your desktop is paired with (it appears under
 `orca host list` as `orca server <name>`), install the plugin on the desktop: it reads the
@@ -112,11 +117,12 @@ performing the depicted activity.
 
 Agent Headquarters runs a trusted worker and requests `workspace:read`, `agent:read`,
 `workspace:write`, `notifications:show` and `storage:own`. It lists workspaces and their agents to
-build the roster, including agent tasks and workspace names. The worker writes to Orca in exactly
-two ways, both on your request or event: it shows a desktop notification when an agent starts
-needing you, and it brings a workspace or terminal to the front when you press **Open in Orca**
-(`workspace:write`). It never sends commands to terminals. `storage:own` keeps the notification
-switch. If the all-workspace snapshot is unavailable, the panel falls back to the focused workspace.
+build the roster, including agent tasks and workspace names. The worker shows a desktop
+notification when an agent starts needing you and brings a workspace or terminal to the front when
+you press **Open in Orca** (`workspace:write`). Your **Open Agent Headquarters** command or shortcut
+uses the local Orca CLI to find this copy of the plugin and select its office panel. The worker never
+sends commands to terminals. `storage:own` keeps the notification switch. If the all-workspace
+snapshot is unavailable, the panel falls back to the focused workspace.
 
 Agents on Orca servers your desktop is paired with (`orca environment list`) don't reach plugins
 through Orca's plugin API, so the worker also runs the `orca` command that ships with Orca:
@@ -155,6 +161,7 @@ HTML/Three.js panel; use the desktop app to check the actual scene.
 | `worker/main.js`, `panel/agents.js` | Workspace snapshots and live agent roster. |
 | `worker/notify.js` | Desktop notifications when an agent needs you, and "Open in Orca". |
 | `worker/servers.js` | Agents on paired Orca servers, read with the `orca` command. |
+| `worker/open-office.js` | Command palette and shortcut handler for opening this copy's office panel. |
 | `panel/main.js`, `panel/index.html`, `panel/tags.js`, `panel/title.js` | Controls, details, name tags, and title cleanup shared with the worker. |
 | `panel/office.js`, `panel/people.js` | Scene, camera, picking, avatars, lighting, and movement. |
 | `panel/hubs.js`, `panel/hub-interior.js`, `panel/hub-programs.js` | Hub catalog and the eleven offices built in Three.js. |

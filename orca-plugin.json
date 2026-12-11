@@ -37,6 +37,13 @@
   "pluginApi": 1,
   "contributes": {
     "events": [{ "on": "agent.status.changed" }],
+    "commands": [
+      {
+        "id": "office.openPanel",
+        "title": "Open Agent Headquarters",
+        "when": "workspace"
+      }
+    ],
     "panels": [
       {
         "id": "office",
