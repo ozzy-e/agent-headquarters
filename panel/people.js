@@ -220,6 +220,16 @@ export function createCast(scene, kit, floor) {
   const walkDirection = new THREE.Vector3()
   const avoidance = new THREE.Vector3()
   const spotOwner = new Map() // spot -> key
+  // Reserve on assignment, before anyone else picks a spot, even if the avatar hasn't arrived.
+  const setPlace = (person, place) => {
+    const previous = person.place
+    if (previous?.kind === 'spot' && spotOwner.get(previous.spot) === person.key) {
+      spotOwner.delete(previous.spot)
+    }
+    person.place = place
+    person.face = null
+    if (place?.kind === 'spot') spotOwner.set(place.spot, person.key)
+  }
   let wing = null
   const applyWing = (person) => {
     person.root.visible = !wing || person.key === 'you' || person.workspace === wing
@@ -239,7 +249,7 @@ export function createCast(scene, kit, floor) {
       person.path.length = 0
       person.settle = null
       person.leaving = false
-      person.place = place
+      setPlace(person, place)
       person.workspace = agent?.workspace ?? null
       settle(person)
       applyWing(person)
@@ -502,15 +512,8 @@ export function createCast(scene, kit, floor) {
     const wasSeated = person.mode === 'seated'
     const oldPlace = person.place
     const leaving = oldPlace && seatOf(oldPlace)
-    if (person.place?.kind === 'spot') {
-      spotOwner.delete(person.place.spot)
-      person.face = null
-    }
-    if (place.kind === 'spot') {
-      spotOwner.set(place.spot, person.key)
-      inviteToGame(person, place.spot)
-    }
-    person.place = place
+    setPlace(person, place)
+    if (place.kind === 'spot') inviteToGame(person, place.spot)
     person.settle = null
     if (REDUCED_MOTION) {
       person.mode = 'idle'
@@ -544,8 +547,7 @@ export function createCast(scene, kit, floor) {
     if (!path) {
       if (person.place.kind === 'exit') return remove(person)
       if (person.place.kind === 'desk') person.place.desk.chair('tucked', { duration: 0.6 })
-      if (person.place.kind === 'spot') spotOwner.delete(person.place.spot)
-      person.place = null
+      setPlace(person, null)
       person.mode = 'standing'
       play(person, 'stand_idle')
       return
@@ -648,6 +650,7 @@ export function createCast(scene, kit, floor) {
   }
 
   const remove = (person) => {
+    setPlace(person, null)
     scene.remove(person.root)
     person.mixer.stopAllAction()
     person.mixer.uncacheRoot(person.mixer.getRoot())
@@ -726,10 +729,11 @@ export function createCast(scene, kit, floor) {
       executive = kit.avatars.find((avatar) => avatar.name === name)
       const current = people.get('you')
       if (!current) return
+      const place = current.place
       remove(current)
       const next = spawn('you')
       next.state = current.state
-      next.place = current.place
+      setPlace(next, place)
       settle(next)
     },
     setWing(workspace) {
@@ -757,14 +761,12 @@ export function createCast(scene, kit, floor) {
           keep.add(agent.key)
           person = spawn(agent.key, agent.workspace, agent.kind)
           person.state = agent.state
-          if (place.kind === 'spot') spotOwner.set(place.spot, agent.key)
+          setPlace(person, place)
           if (firstSync || REDUCED_MOTION || place.kind === 'reserved') {
-            person.place = place
             settle(person)
           } else {
             person.root.position.copy(floor.entrance)
             person.root.rotation.y = Math.PI
-            person.place = place
             if (place.kind === 'desk') place.desk.chair('ready', { duration: 0.8 })
             startWalking(person)
           }
