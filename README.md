@@ -216,8 +216,10 @@ requires a free plugin, the publisher to be the repository owner, no tracking an
 code. Listing-ready images live in `docs/listing/` (the manifest's icon, cover and screenshots);
 `docs/images/` holds the README's 900×900 shots.
 
-For a new release: bump `version` in `orca-plugin.json`, run `orca plugin validate .`, commit and
-push, then `git tag vX.Y.Z && git push origin vX.Y.Z`. A version, once listed, never changes:
-don't move a tag.
+To release, bump `version` in `orca-plugin.json` in a PR. The **Plugin CI and release tags**
+workflow validates and tests the plugin on PRs and on `main`. After the bump lands on `main`
+and those checks pass, the workflow pushes the matching `vX.Y.Z` tag. Ordinary merges with
+an already-tagged version do not publish anything, and rerunning the workflow never moves
+an existing tag.
 
 License notices for all bundled third-party code: [NOTICE.md](NOTICE.md).
