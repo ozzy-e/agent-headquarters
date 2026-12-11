@@ -13,6 +13,7 @@
         }
       }
     </script>
+    <link rel="stylesheet" href="./attention-queue.css" />
     <style>
       :root {
         --working: #6ea8ff;
@@ -472,20 +473,6 @@
       header .working-count {
         color: var(--working-ink);
         font-weight: 700;
-      }
-      /* "N need you" jumps to the agents that need you, longest waiting first. */
-      header .needs-count {
-        padding: 0;
-        border: 0;
-        border-radius: 4px;
-        background: none;
-        color: inherit;
-        font: inherit;
-        cursor: pointer;
-      }
-      header .needs-count:hover {
-        color: #24272c;
-        text-decoration: underline;
       }
       /* An agent that just started needing you hops a few times. `translate` composes with the
          transform that places the pill. */
@@ -1137,7 +1124,12 @@
     <header class="glass">
       <div class="bar">
         <div class="place">Agent Headquarters<small id="office-location">New York</small></div>
-        <div class="counts" id="counts"></div>
+        <div class="counts" id="counts">
+          <span class="working-count"><i class="dot working" aria-hidden="true"></i><span id="working-count">0 working</span></span>
+          <button type="button" id="tab-attention" aria-controls="attention-queue" aria-expanded="false"><i class="dot" aria-hidden="true"></i><span>0 need you</span></button>
+          <span><i class="dot" aria-hidden="true"></i><span id="done-count">0 done</span></span>
+          <button type="button" id="attention-tour" title="Show the next agent that needs you" hidden>Camera tour</button>
+        </div>
         <div class="tabs">
           <button type="button" id="tab-agents" aria-controls="roster" aria-expanded="false">Agents</button>
           <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
@@ -1146,6 +1138,12 @@
       <div id="source-health" role="status"></div>
       <ol id="ticker" aria-label="Recent activity" hidden></ol>
       <div id="inspect" hidden></div>
+      <section id="attention-queue" aria-labelledby="attention-heading" hidden>
+        <h2 id="attention-heading" tabindex="-1">Attention queue</h2>
+        <p class="attention-summary" role="status"></p>
+        <ol role="list"></ol>
+        <p class="attention-feedback" role="status"></p>
+      </section>
       <nav id="roster" aria-labelledby="tab-agents" hidden>
         <div class="roster-tools">
           <input type="search" id="roster-search" placeholder="Search agents or tasks" aria-label="Search agents" />

@@ -66,8 +66,10 @@ server's agents for you (see [Access and privacy](#access-and-privacy)).
   Executive offices, meeting tables, and lounges use furnishings and layouts suited to each hub.
 - Working agents sit at their desks; agents needing attention are marked in amber or red, with a
   glyph as well as a colour. Their name tag hops when they start waiting. Press **need you** in the
-  bar to glide to each of them in turn, longest waiting first. Finished agents can stay at their
-  desks, relax, or mingle, depending on your settings.
+  bar to see the attention queue, oldest first. Select any waiting or blocked agent for details,
+  or use **Open in Orca** on a local row to jump directly to it. In the office, **Camera tour**
+  glides to the next agent in the queue on each press. Finished agents can stay at their desks,
+  relax, or mingle, depending on your settings.
 - The CEO wears a business suit and works at a dedicated desk in the former rear workshop bay.
   Select the CEO or the executive desk for details.
   In **Settings → CEO avatar**, choose **Man** or **Woman**. The choice is shared across hubs.
@@ -157,7 +159,7 @@ HTML/Three.js panel; use the desktop app to check the actual scene.
 | `panel/hub-commons.js`, `panel/hub-navigation.js` | Social areas and walking routes. |
 | `panel/assets/`, `panel/vendor/three/` | Models, textures, the twelve city skylines, and vendored Three.js. |
 | `tools/` | New York office and avatar build scripts and model sources. |
-| `test/` | Worker tests (snapshot, servers, notifications), run by `orca plugin test .`. |
+| `test/` | Worker and panel logic tests, run by `orca plugin test .`. |
 | `docs/images/` | README screenshots. |
 
 The New York office is built with Blender from `panel/assets/office/layout.json` and

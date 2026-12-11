@@ -1,0 +1,97 @@
+header #tab-attention,
+header #attention-tour {
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+header #tab-attention {
+  color: #794500;
+  font-weight: 700;
+}
+header :is(#tab-attention, #attention-tour):hover,
+header #tab-attention[aria-expanded='true'] {
+  text-decoration: underline;
+}
+#attention-queue {
+  overflow: auto;
+  padding: 8px 10px 10px;
+  border-top: 1px solid rgba(36, 39, 44, 0.08);
+}
+#attention-queue h2 {
+  margin: 0;
+  font-size: 13px;
+}
+#attention-queue h2:focus-visible {
+  outline: 2px solid var(--working-ink);
+  outline-offset: 1px;
+}
+#attention-queue p {
+  margin: 2px 0;
+  color: var(--orca-muted-foreground);
+}
+#attention-queue ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#attention-queue li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border-top: 1px solid rgba(36, 39, 44, 0.08);
+}
+#attention-queue li:first-child {
+  margin-top: 6px;
+}
+#attention-queue .attention-select,
+#attention-queue .attention-open {
+  border: 0;
+  border-radius: var(--orca-radius, 8px);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#attention-queue .attention-select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#attention-queue .attention-select:hover,
+#attention-queue .attention-open {
+  background: var(--orca-accent);
+}
+#attention-queue .attention-open:hover {
+  text-decoration: underline;
+}
+#attention-queue .attention-open {
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+#attention-queue :is(.attention-meta, .attention-state) {
+  display: block;
+  color: var(--orca-muted-foreground);
+}
+#attention-queue .attention-state {
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+#attention-queue .attention-state b {
+  color: #794500;
+}
+#attention-queue .attention-state[data-state='blocked'] b {
+  color: #9e2c19;
+}
+@media (pointer: coarse) {
+  header :is(#tab-attention, #attention-tour),
+  #attention-queue button {
+    min-height: 44px;
+  }
+}
