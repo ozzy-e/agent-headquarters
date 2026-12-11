@@ -8,7 +8,7 @@ const row = (paneKey, state, extra = {}) => ({
   lastAssistantMessage: null, updatedAt: 1000, ...extra,
 })
 
-test('agents on paired servers become office agents, and one unreachable server is skipped', async () => {
+test('paired servers namespace agent rows and report an unreachable host even without cached rows', async () => {
   const calls = []
   const logs = []
   const run = async (args) => {
@@ -18,9 +18,16 @@ test('agents on paired servers become office agents, and one unreachable server 
     return { agents: [row('p1', 'working'), row('p2', 'done'), row('p3', 'working', { agent: null })] }
   }
   const read = createServerReader(run, (line) => logs.push(line))
-  const { servers, agents } = await read()
+  const { servers, agents, sources } = await read()
 
   assert.deepEqual(servers, ['Workspace', 'Laptop'])
+  assert.ok(Number.isFinite(sources[0].updatedAt))
+  assert.equal(sources[1].updatedAt, undefined)
+  assert.deepEqual(sources.map(({ updatedAt, ...source }) => source), [
+    { kind: 'server', id: 'Workspace', label: 'Workspace', stale: false },
+    { kind: 'server', id: 'Laptop', label: 'Laptop', stale: true },
+  ])
+  assert.ok(agents.every((a) => a.stale === false))
   // Rows without an agent (plain terminals) are not people; keys are namespaced by server.
   assert.deepEqual(agents.map((a) => [a.terminalId, a.agent, a.state, a.project, a.workspaceName, a.stateStartedAt]), [
     ['Workspace:p1', 'omp', 'working', 'Agent HQ', 'Import orca agent hq', 1000],
@@ -34,7 +41,62 @@ test('agents on paired servers become office agents, and one unreachable server 
   assert.equal(calls.filter((c) => c.startsWith('agent list')).length, 4)
 })
 
-test('no paired servers (or no orca command) means no extra agents', async () => {
-  const read = createServerReader(async () => { throw new Error('ENOENT') })
-  assert.deepEqual(await read(), { servers: [], agents: [] })
+test('paired host discovery distinguishes a successful empty list from failure', async () => {
+  const noServers = createServerReader(async () => ({ environments: [] }))
+  assert.deepEqual(await noServers(), { servers: [], agents: [], sources: [] })
+  const failure = createServerReader(async () => { throw new Error('ENOENT') })
+  assert.deepEqual(await failure(), { servers: [], agents: [], sources: [
+    { kind: 'server-discovery', id: 'paired', label: 'Paired host discovery', stale: true },
+  ] })
+})
+
+test('paired host disconnect and discovery failure keep last-good rows until recovery or authoritative empty', async (t) => {
+  let now = 0
+  t.mock.method(Date, 'now', () => now)
+  let environments = [{ name: 'A' }, { name: 'B' }]
+  let a = [row('p1', 'waiting')]
+  let b = [row('p2', 'working')]
+  const read = createServerReader(async ([command, , , server]) => {
+    if (command === 'environment') {
+      if (!environments) throw new Error('offline')
+      return { environments }
+    }
+    const agents = server === 'A' ? a : b
+    if (agents === null) throw new Error('unreachable')
+    return { agents }
+  })
+  const rows = (snapshot) => snapshot.agents.map(({ terminalId, state, stale }) => [terminalId, state, stale])
+  assert.deepEqual(rows(await read()), [['A:p1', 'waiting', false], ['B:p2', 'working', false]])
+
+  a = null
+  b = [row('p2', 'done')]
+  const disconnected = await read()
+  assert.deepEqual(rows(disconnected), [['A:p1', 'waiting', true], ['B:p2', 'done', false]])
+  assert.deepEqual(disconnected.sources.map(({ id, stale }) => [id, stale]), [['A', true], ['B', false]])
+  a = [row('p1', 'working')]
+  assert.deepEqual(rows(await read()), [['A:p1', 'working', false], ['B:p2', 'done', false]])
+
+  a = []
+  const empty = await read()
+  assert.deepEqual(rows(empty), [['B:p2', 'done', false]])
+  assert.deepEqual(empty.sources.map(({ id, stale }) => [id, stale]), [['A', false], ['B', false]])
+
+  now = 60001
+  environments = null
+  const discoveryFailed = await read()
+  assert.deepEqual(discoveryFailed.servers, ['A', 'B'])
+  assert.deepEqual(rows(discoveryFailed), [['B:p2', 'done', true]])
+  assert.deepEqual(discoveryFailed.sources.map(({ kind, id, stale }) => [kind, id, stale]), [
+    ['server', 'A', true], ['server', 'B', true], ['server-discovery', 'paired', true],
+  ])
+
+  // Retry immediately rather than treating the discovery error as a successful cached list.
+  environments = [{ name: 'B' }]
+  const recovered = await read()
+  assert.deepEqual(recovered.servers, ['B'])
+  assert.deepEqual(rows(recovered), [['B:p2', 'done', false]])
+  assert.deepEqual(recovered.sources.map(({ id, stale }) => [id, stale]), [['B', false]])
+  now += 60001
+  environments = []
+  assert.deepEqual(await read(), { servers: [], agents: [], sources: [] })
 })

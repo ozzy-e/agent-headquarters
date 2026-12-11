@@ -4,6 +4,7 @@
 
 import { createServerReader } from './servers.js'
 import { createNotifier, openAgent } from './notify.js'
+import { createSourceRoster } from './source-roster.js'
 
 // One slow workspace must not hold up the whole roster, and a host with many workspaces should
 // not get every request at once.
@@ -13,7 +14,16 @@ const CONCURRENCY = 6
 /** @param {import('orca/worker').OrcaWorkerApi} orca */
 export default function activate(orca) {
   const readServers = createServerReader(undefined, (line) => orca.log(line))
-  orca.panels.handle('office.snapshot', (_input, context) => readOffice(orca, readServers, context?.signal))
+  const readLocal = createLocalReader(orca)
+  orca.panels.handle('office.snapshot', async (_input, context) => {
+    const signal = context?.signal
+    const [local, remote] = await Promise.all([readLocal(signal), readServers(signal)])
+    return {
+      agents: [...local.agents, ...remote.agents],
+      servers: remote.servers, // Paired servers send no events, so the panel polls while there are any.
+      sources: [...local.sources, ...remote.sources],
+    }
+  })
   orca.panels.handle('office.open', (input) => openAgent(orca, input ?? {}))
   const notify = createNotifier(orca)
   orca.events.on('agent.status.changed', (event) =>
@@ -21,33 +31,38 @@ export default function activate(orca) {
   )
 }
 
-/**
- * `servers` names the paired servers whose agents are included: they send no events, so the
- * panel polls while there are any.
- * @param {import('orca/worker').OrcaWorkerApi} orca
- * @param {(signal?: AbortSignal) => Promise<{ servers: string[], agents: OfficeAgent[] }>} readServers
- * @param {AbortSignal | undefined} signal aborts when the panel stops waiting
- * @returns {Promise<{ agents: OfficeAgent[], servers: string[] }>}
- */
-async function readOffice(orca, readServers, signal) {
-  const [local, remote] = await Promise.all([readLocal(orca, signal), readServers(signal)])
-  return { agents: [...local, ...remote.agents], servers: remote.servers }
-}
-
-async function readLocal(orca, signal) {
-  const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true }, { signal })
-  // Without status (older hosts) every workspace is asked; with it, only ones with terminals.
-  const live = workspaces.filter((w) => (w.status?.terminalCount ?? 1) > 0)
-  const perWorkspace = new Array(live.length)
-  let next = 0
-  const readNext = async () => {
-    while (next < live.length && !signal?.aborted) {
-      const index = next++
-      perWorkspace[index] = await readWorkspace(orca, live[index], signal)
-    }
+function createLocalReader(orca) {
+  const update = createSourceRoster('workspace')
+  const result = (reads, complete) => {
+    const roster = update(reads, complete)
+    if (!complete) roster.sources.push({ kind: 'workspace-discovery', id: 'local', label: 'Local workspace discovery', stale: true })
+    return roster
   }
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, live.length) }, readNext))
-  return perWorkspace.flat().filter(Boolean)
+  return async function readLocal(signal) {
+    let workspaces, truncated
+    try {
+      ;({ workspaces, truncated } = await orca.host.call('workspace.list', { includeStatus: true }, { signal }))
+      if (!Array.isArray(workspaces)) throw new Error('missing workspaces')
+    } catch (error) {
+      signal?.throwIfAborted()
+      orca.log(`workspace.list: ${error?.code ?? error}`)
+      return result([], false)
+    }
+    const perWorkspace = new Array(workspaces.length)
+    let next = 0
+    const readNext = async () => {
+      while (next < workspaces.length && !signal?.aborted) {
+        const index = next++
+        const workspace = workspaces[index]
+        // Older hosts omit status. Only an explicit terminal count of zero rules out agents.
+        const agents = workspace.status?.terminalCount === 0 ? [] : await readWorkspace(orca, workspace, signal)
+        perWorkspace[index] = { id: workspace.id, label: [workspace.project, workspace.name].filter(Boolean).join(' / '), agents }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, workspaces.length) }, readNext))
+    signal?.throwIfAborted()
+    return result(perWorkspace, !truncated)
+  }
 }
 
 async function readWorkspace(orca, workspace, signal) {
@@ -67,16 +82,6 @@ async function readWorkspace(orca, workspace, signal) {
     }))
   } catch (error) {
     orca.log(`agents.list ${workspace.name}: ${error?.code ?? error}`)
-    return []
+    return null
   }
 }
-
-/**
- * @typedef {{
- *   terminalId: string | null, title: string | null, agent: string | null,
- *   state: 'working' | 'blocked' | 'waiting' | 'done', stateStartedAt: number,
- *   sessionId?: string | null, task?: { title: string } | null,
- *   workspaceId: string, workspaceName: string, project: string | null, branch: string | null,
- *   server?: string,
- * }} OfficeAgent
- */

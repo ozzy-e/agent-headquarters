@@ -724,6 +724,15 @@
       .roster-summary button[hidden] {
         display: none;
       }
+      #source-health:not(:empty) {
+        flex: none;
+        max-height: 25vh;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        padding: 5px 10px 7px;
+        border-top: 1px solid rgba(36, 39, 44, 0.1);
+        color: var(--orca-muted-foreground);
+      }
       /* Activity ticker: the last few arrivals, finishes and calls for help, one line each. */
       #ticker {
         display: grid;
@@ -1134,6 +1143,7 @@
           <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
         </div>
       </div>
+      <div id="source-health" role="status"></div>
       <ol id="ticker" aria-label="Recent activity" hidden></ol>
       <div id="inspect" hidden></div>
       <nav id="roster" aria-labelledby="tab-agents" hidden>
