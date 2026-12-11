@@ -5,6 +5,7 @@
 import { createServerReader } from './servers.js'
 import { createNotifier, openAgent } from './notify.js'
 import { createSourceRoster } from './source-roster.js'
+import { openOffice } from './open-office.js'
 
 // One slow workspace must not hold up the whole roster, and a host with many workspaces should
 // not get every request at once.
@@ -25,6 +26,7 @@ export default function activate(orca) {
     }
   })
   orca.panels.handle('office.open', (input) => openAgent(orca, input ?? {}))
+  orca.commands.register('office.openPanel', (_args, context) => openOffice(context.signal))
   const notify = createNotifier(orca)
   orca.events.on('agent.status.changed', (event) =>
     notify(event).catch((error) => orca.log(`notification: ${error?.code ?? error}`)),
