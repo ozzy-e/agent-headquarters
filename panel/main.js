@@ -1,4 +1,6 @@
 import { watchAgents } from './agents.js'
+import { canOpenAgent, openAgentInOrca } from './agent-focus.js'
+import { createAttentionQueue, elapsedState, needsYou } from './attention-queue.js'
 import { createOffice } from './office.js'
 import { graphicsReport } from './graphics-report.js'
 import { DEFAULT_HUB, HUBS, hubById } from './hubs.js'
@@ -12,7 +14,8 @@ const $ = (id) => document.getElementById(id)
 let agents = []
 let selected = null
 let office = null
-let tab = null // 'agents' | 'settings' | null: which panel of the control bar is open
+let tab = null // 'attention' | 'agents' | 'settings' | null: which panel of the control bar is open
+let selectedFromAttention = false
 let currentWing = null
 let rosterQuery = ''
 let rosterState = 'all'
@@ -102,7 +105,6 @@ const sinceShort = (at) => {
   const hours = Math.floor(minutes / 60)
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
-const needsYou = (state) => state === 'waiting' || state === 'blocked'
 const STATE_FILTER = {
   all: () => true,
   needs: needsYou,
@@ -178,25 +180,29 @@ const renderRoster = (sorted) => {
 
 const detail = $('detail')
 detail.innerHTML = `<button type="button" class="close" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div><button type="button" class="open-orca" hidden>Open in Orca</button><button type="button" class="back">Back to floor</button>`
-detail.querySelector('.close').onclick = () => choose(null)
+const detailClose = detail.querySelector('.close')
+detailClose.onclick = () => choose(null)
 detail.querySelector('.back').onclick = () => choose(null)
 const openButton = detail.querySelector('.open-orca')
-// The worker shows the agent's terminal, else its workspace. Agents on paired servers live in
-// another Orca, so there is nothing to show.
-const canOpen = (agent) => !agent.server && Boolean(agent.terminalId || (agent.workspaceId && agent.workspaceId !== 'focused'))
-openButton.onclick = async () => {
-  const agent = agents.find((a) => a.key === selected)
-  if (!agent) return
+const canOpenInOrca = (agent) => canOpenAgent(agent, orca.api)
+const openInOrca = async (agent) => {
   try {
-    const answer = await orca.plugin.request('office.open', { terminalId: agent.terminalId, workspaceId: agent.workspaceId })
-    if ((answer?.output ?? answer)?.opened === false) throw new Error('not opened')
+    return await openAgentInOrca(agent, (name, input) => orca.plugin.request(name, input), orca.api)
   } catch (error) {
     console.warn(`[hq] could not open the agent in Orca (${error?.code ?? error})`)
-    setText(openButton, 'Could not open')
-    setTimeout(() => setText(openButton, 'Open in Orca'), 2500)
+    return false
   }
 }
+let detailFeedbackTimer
+openButton.onclick = async () => {
+  const agent = agents.find((a) => a.key === selected)
+  if (!canOpenInOrca(agent) || await openInOrca(agent) || agent.key !== selected) return
+  setText(openButton, 'Could not open')
+  clearTimeout(detailFeedbackTimer)
+  detailFeedbackTimer = setTimeout(() => setText(openButton, 'Open in Orca'), 2500)
+}
 const renderDetail = () => {
+  if (tab === 'attention') return detail.classList.remove('open')
   if (selected === 'you') {
     const [where, status] = detail.querySelectorAll('.meta')
     setText(detail.querySelector('.title'), 'You')
@@ -214,38 +220,32 @@ const renderDetail = () => {
   setText(detail.querySelector('.title'), agent.title)
   setText(where, [agent.label, agent.workspace, agent.branch].filter(Boolean).join(' · '))
   status.firstChild.className = agent.stale ? 'dot' : `dot ${agent.state}`
-  setText(status.lastChild, agent.stale ? `Last seen: ${STATE_TEXT[agent.state]}` : `${STATE_TEXT[agent.state]} · ${since(agent.since)}`)
-  openButton.hidden = !canOpen(agent)
+  setText(status.lastChild, agent.stale ? `Last seen: ${STATE_TEXT[agent.state]}` : `${STATE_TEXT[agent.state]} · ${elapsedState(agent.since)}`)
+  const canOpen = canOpenInOrca(agent)
+  if (!canOpen && document.activeElement === openButton) detailClose.focus()
+  openButton.hidden = !canOpen
 }
 
-// "N need you" is a button: each press selects the next agent that needs you, longest waiting
-// first, so a glance at the bar and a click find who is stuck.
-const tally = () => {
-  const count = (test) => agents.filter((a) => !a.stale && test(a.state)).length
-  return { working: count(STATE_FILTER.working), needs: count(needsYou), done: count(STATE_FILTER.done) }
-}
-const nextNeedingYou = () => {
-  const needing = agents.filter((a) => !a.stale && needsYou(a.state)).sort((a, b) => a.since - b.since)
-  const at = needing.findIndex((a) => a.key === selected)
-  return needing[(at + 1) % needing.length]
-}
-$('counts').addEventListener('click', (e) => {
-  if (!e.target.closest('.needs-count')) return
-  const agent = nextNeedingYou()
-  if (agent) choose(agent.key, true)
+const attentionTrigger = $('tab-attention')
+const attention = createAttentionQueue({
+  trigger: attentionTrigger,
+  tour: $('attention-tour'),
+  panel: $('attention-queue'),
+  canOpen: canOpenInOrca,
+  onToggle: () => openTab('attention'),
+  onSelect: (key) => {
+    tab = null
+    choose(key)
+    selectedFromAttention = true
+    detailClose.focus()
+  },
+  onOpen: openInOrca,
+  onTour: (key) => choose(key, true),
 })
-let countsHtml = ''
 const render = () => {
-  const { working, needs, done } = tally()
-  const html =
-    `<span class="working-count"><i class="dot working" aria-hidden="true"></i>${working} working</span>` +
-    (needs ? `<button type="button" class="needs-count" title="Show the next agent that needs you"><i class="dot waiting" aria-hidden="true"></i>${needs} need${needs === 1 ? 's' : ''} you</button>` : '') +
-    `<span><i class="dot" aria-hidden="true"></i>${done} done</span>`
-  if (html !== countsHtml) {
-    const refocus = document.activeElement?.classList.contains('needs-count')
-    $('counts').innerHTML = countsHtml = html
-    if (refocus) $('counts').querySelector('.needs-count')?.focus()
-  }
+  setText($('working-count'), `${agents.filter((agent) => !agent.stale && agent.state === 'working').length} working`)
+  setText($('done-count'), `${agents.filter((agent) => !agent.stale && agent.state === 'done').length} done`)
+  attention.render(agents, { visible: tab === 'attention', hasOffice: Boolean(office), selected })
 
   for (const name of ['agents', 'settings']) $(`tab-${name}`).setAttribute('aria-expanded', String(tab === name))
   $('roster').hidden = tab !== 'agents'
@@ -254,20 +254,19 @@ const render = () => {
   renderDetail()
 }
 
-const since = (at) => {
-  const minutes = Math.floor((Date.now() - at) / 60000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `for ${minutes} min`
-  const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `for ${hours} h` : `for ${Math.floor(hours / 24)} d`
-}
-
 const choose = (key, cinematic = false) => {
+  const restoreFocus = !key && selectedFromAttention && detail.contains(document.activeElement)
+  selectedFromAttention = false
+  if (key !== selected) {
+    clearTimeout(detailFeedbackTimer)
+    setText(openButton, 'Open in Orca')
+  }
   selected = key
   office?.select(key, cinematic)
   // Keep the floor visible behind the detail card.
   if (key) tab = null
   render()
+  if (restoreFocus) attentionTrigger.focus()
 }
 
 const openTab = (name) => {
@@ -475,13 +474,21 @@ form.addEventListener('change', (event) => {
 
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
+  if (tab === 'attention') {
+    openTab('attention')
+    attentionTrigger.focus()
+    return
+  }
   const opener = tab && $(`tab-${tab}`)
   tab = null
   choose(null)
   opener?.focus()
 })
-// Keep "for 3 min" honest while the panel is open.
-setInterval(() => selected && renderDetail(), 30000)
+// Keep elapsed times current without replacing a focused queue control.
+setInterval(() => {
+  if (selected) renderDetail()
+  attention.refreshElapsed()
+}, 30000)
 
 const renderSourceHealth = (sources) => {
   const unavailable = sources.filter((s) => s.stale).map((s) => {
