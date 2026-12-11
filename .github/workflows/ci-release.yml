@@ -13,7 +13,8 @@ permissions:
 jobs:
   verify:
     name: Validate and test plugin
-    runs-on: ubuntu-24.04
+    # The desktop build bundles the official plugin test harness; the server-only build does not.
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -23,21 +24,23 @@ jobs:
         shell: bash
         env:
           ORCA_VERSION: '1.4.304'
-          ORCA_ARCHIVE_SHA256: '575ae9ba9e9cd4e9099000146a9082e8e7e9bbe5f150f230b824f13571e7f68c'
+          ORCA_ARCHIVE_SHA256: '666a3cb923b35556c16213abb6dcd85ab54d1e19b02c4cce5fa0579bf2da1c3c'
         run: |
-          archive="$RUNNER_TEMP/orca-server-linux-x64.tar.gz"
+          archive="$RUNNER_TEMP/orca-desktop.zip"
+          install_dir="$RUNNER_TEMP/orca-desktop"
           curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-linux-x64.tar.gz" \
+            "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/Orca-${ORCA_VERSION}-arm64-mac.zip" \
             --output "$archive"
-          printf '%s  %s\n' "$ORCA_ARCHIVE_SHA256" "$archive" | sha256sum --check
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          printf '%s\n' "$RUNNER_TEMP/orca-server-${ORCA_VERSION}-linux-x64/bin" >> "$GITHUB_PATH"
+          printf '%s  %s\n' "$ORCA_ARCHIVE_SHA256" "$archive" | shasum -a 256 -c
+          ditto -x -k "$archive" "$install_dir"
+          test -x "$install_dir/Orca.app/Contents/Resources/bin/orca"
+          printf '%s\n' "$install_dir/Orca.app/Contents/Resources/bin" >> "$GITHUB_PATH"
       - name: Validate manifest and run tests
         shell: bash
         run: |
-          orca-ide plugin validate .
-          orca-ide plugin check .
-          orca-ide plugin test .
+          orca plugin validate .
+          orca plugin check .
+          orca plugin test .
 
   tag:
     name: Publish manifest version tag
