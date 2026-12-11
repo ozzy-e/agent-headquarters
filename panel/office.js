@@ -390,7 +390,7 @@ export async function createOffice(host, { onPick, onHover } = {}) {
         sizes.observe(el)
         tags.set(agent.key, entry)
       }
-      // The roster updates agents in place, so the entry remembers the state it last showed.
+      // Flash only when the agent enters a needs-you state.
       if (needsYou(agent.state) && !needsYou(entry.state)) entry.tag.el.classList.add('alert')
       entry.state = agent.state
       entry.agent = agent

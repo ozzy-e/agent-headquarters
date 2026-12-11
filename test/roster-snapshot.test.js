@@ -9,7 +9,7 @@ const workspace = (id, stale) => ({ kind: 'workspace', id, label: id, stale })
 const localDiscovery = { kind: 'workspace-discovery', id: 'local', label: 'Local workspace discovery', stale: true }
 const server = { kind: 'server', id: 'Lab', label: 'Lab', stale: false }
 const where = (workspaceId) => ({ workspaceId, displayName: workspaceId, branch: 'main' })
-const rows = (roster) => roster.rows.map(({ key, workspaceId, stale }) => [key, workspaceId, stale])
+const rows = (roster) => roster.rows.map(({ terminalId, workspaceId, stale }) => [terminalId, workspaceId, stale])
 
 function fixture() {
   let snapshot
@@ -114,7 +114,7 @@ test('a fresh worker read during partial discovery supersedes the focused cache 
   const hq = fixture()
   hq.snapshot(partial)
   hq.focus(where('A'), [agent('focused-a')])
-  assert.ok((await hq.read()).rows.some((a) => a.key === 'focused-a'))
+  assert.ok((await hq.read()).rows.some((a) => a.terminalId === 'focused-a'))
 
   const workerA = agent('worker-a', 'A')
   hq.snapshot({ ...partial, agents: [workerA, ...partial.agents.slice(1)], sources: [workspace('A', false), ...partial.sources.slice(1)] })

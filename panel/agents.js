@@ -12,13 +12,36 @@ import { createRosterReader } from './roster-snapshot.js'
 const RESYNC_EVERY = 60000
 const SERVER_POLL = 10000
 
+const timestamp = (value) => Number.isFinite(value) ? value : null
+
+function sameAgent(a, b) {
+  const terminalMatches = a.terminalId && a.terminalId === b.terminalId
+  const sessionMatches = a.sessionId && a.sessionId === b.sessionId
+  return (terminalMatches || sessionMatches) &&
+    (terminalMatches || !a.terminalId || !b.terminalId) &&
+    (sessionMatches || !a.sessionId || !b.sessionId)
+}
+
+function matchingLocalRow(rows, identity) {
+  if (!identity.terminalId && !identity.sessionId) return null
+  let match = null
+  for (const row of rows) {
+    if (row.server != null || !sameAgent(row, identity)) continue
+    if (match) return null
+    match = row
+  }
+  return match
+}
+
 export function watchAgents(onChange) {
   const readAll = createRosterReader(orca)
   /** @type {Map<string, import('./roster-snapshot.js').RosterAgent>} */
   let byKey = new Map()
-  let timer = 0
+  let lastEvents = new Map()
+  let eventSequence = 0
+  let timer
+  let pending = false
   let stopped = false
-  let loading = Promise.resolve()
   let inFlight = false
   let loadedAt = 0
   let servers = false
@@ -27,12 +50,42 @@ export function watchAgents(onChange) {
   const emit = () => onChange([...byKey.values()], sources)
 
   const load = async () => {
-    if (stopped) return
+    if (stopped || inFlight || timer !== undefined || !pending) return
+    pending = false
     inFlight = true
+    const eventsAtStart = eventSequence
     try {
       const roster = await readAll()
       if (stopped) return
-      byKey = new Map(roster.rows.map((row) => [row.key, row]))
+      const next = new Map()
+      const nextEvents = new Map()
+      for (const row of roster.rows) {
+        let before = null
+        if (row.server == null) {
+          const keyedBefore = byKey.get(row.key)
+          if (keyedBefore && sameAgent(row, keyedBefore)) before = keyedBefore
+          else if (!keyedBefore) {
+            // A terminal ID may become available after a row was keyed by its session ID.
+            const alias = matchingLocalRow(byKey.values(), row)
+            if (alias && matchingLocalRow(roster.rows, alias) === row) before = alias
+          }
+        }
+        const event = before && lastEvents.get(before.key)
+        const comparable = before && row.statusAt != null && before.statusAt != null
+        const newer = comparable && row.statusAt > before.statusAt
+        // Snapshots own membership and metadata. Keep the displayed status when a snapshot
+        // is provably older, or when it may have been captured just before a live event.
+        const keepStatus = before && !newer && (
+          row.stale || (comparable && row.statusAt < before.statusAt) ||
+          (event && (event.sequence > eventsAtStart || (comparable && row.state !== before.state)))
+        )
+        next.set(row.key, keepStatus ? {
+          ...row, state: before.state, since: before.since, statusAt: before.statusAt, title: before.title,
+        } : row)
+        if (event && (keepStatus || (comparable && !newer))) nextEvents.set(row.key, event)
+      }
+      lastEvents = nextEvents
+      byKey = next
       servers = roster.servers
       sources = roster.sources
       loadedAt = Date.now()
@@ -41,25 +94,39 @@ export function watchAgents(onChange) {
       console.warn(`[hq] roster unavailable (${error?.code ?? error})`)
     } finally {
       inFlight = false
+      // A burst whose debounce expired during the read needs exactly one follow-up.
+      if (pending) void load()
     }
   }
   const refresh = () => {
+    if (stopped) return
+    pending = true
     clearTimeout(timer)
     timer = setTimeout(() => {
-      loading = loading.then(load, load)
+      timer = undefined
+      void load()
     }, 250)
   }
 
   const subscriptions = [
     orca.on('agent.status.changed', (event) => {
-      // A snapshot already in flight may contain the old state; read again after it finishes.
-      if (inFlight) refresh()
-      const row = (event.terminalId && byKey.get(event.terminalId)) ||
-        (event.sessionId && [...byKey.values()].find((agent) => agent.sessionId === event.sessionId))
+      if (stopped) return
+      const row = matchingLocalRow(byKey.values(), event)
       if (!row || row.stale) return refresh()
-      row.state = event.state
-      row.since = event.mainAgent?.stateStartedAt ?? event.receivedAt ?? Date.now()
-      if (event.title) row.title = cleanTitle(event.title) || row.title
+      const receivedAt = timestamp(event.receivedAt)
+      const statusAt = timestamp(event.mainAgent?.stateStartedAt) ?? receivedAt
+      const previousEvent = lastEvents.get(row.key)
+      if (statusAt != null && row.statusAt != null && statusAt < row.statusAt) return
+      if (statusAt === row.statusAt && receivedAt != null && previousEvent?.receivedAt != null && receivedAt < previousEvent.receivedAt) return
+      lastEvents.set(row.key, { sequence: ++eventSequence, receivedAt })
+      byKey.set(row.key, {
+        ...row,
+        state: event.state,
+        since: statusAt ?? Date.now(),
+        statusAt,
+        title: (event.title && cleanTitle(event.title)) || row.title,
+      })
+      if (inFlight) refresh()
       emit()
     }),
     orca.on('workspace.created', refresh),

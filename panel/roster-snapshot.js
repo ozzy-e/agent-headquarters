@@ -137,13 +137,15 @@ function keyed(agents) {
       seen.set(base, n + 1)
       key = `${base}#${n}`
     }
-    return normalize(agent, key)
+    // Local and paired sources do not share a terminal/session namespace.
+    return normalize(agent, JSON.stringify([agent.server ?? null, key]))
   })
 }
 
 function normalize(agent, key) {
   const kind = agent.agent ?? 'agent'
   const label = AGENT_NAMES[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1)
+  const statusAt = Number.isFinite(agent.stateStartedAt) ? agent.stateStartedAt : null
   return {
     key,
     sessionId: agent.sessionId ?? null,
@@ -160,6 +162,7 @@ function normalize(agent, key) {
       .join(' / '),
     branch: agent.branch ?? null,
     state: agent.state,
-    since: agent.stateStartedAt ?? Date.now(),
+    statusAt,
+    since: statusAt ?? Date.now(),
   }
 }
