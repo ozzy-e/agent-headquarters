@@ -44,4 +44,12 @@ test('idle agents keep opposite sides of the ping-pong table when changing floor
   // An overflow agent must not take a spot already assigned during the switch.
   cast.sync([...agents, { key: 'c', state: 'done' }], false)
   assert.deepEqual(positions(), [10, 13.6])
+
+  // An unreachable source is not a normal departure. No ghost player or reserved spot.
+  cast.sync([agents[0]], false, [agents[1]])
+  assert.deepEqual(positions(), [10])
+  assert.equal(cast.games().length, 0)
+  cast.sync(agents, true)
+  assert.deepEqual(positions(), [10, 13.6])
+  assert.equal(cast.games().length, 1)
 })

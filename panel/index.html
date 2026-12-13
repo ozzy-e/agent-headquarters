@@ -13,7 +13,7 @@
         }
       }
     </script>
-    <link rel="stylesheet" href="./attention-queue.css" />
+    <link rel="stylesheet" href="./roster.css" />
     <style>
       :root {
         --working: #6ea8ff;
@@ -394,12 +394,11 @@
       .saver .tags .tag-dots i {
         animation: none;
       }
-      /* Light cards over the office, whatever Orca's theme. Nearly opaque rather than a backdrop
-         blur: the canvas below redraws every frame, and a blur would be recomputed every time. */
+      /* Keep moving name tags from showing through the text, regardless of Orca's theme. */
       .glass {
         --orca-muted-foreground: #565e69;
         --orca-accent: rgba(36, 39, 44, 0.07);
-        background: rgba(250, 251, 252, 0.9);
+        background: #fafbfc;
         border: 1px solid rgba(36, 39, 44, 0.08);
         border-radius: calc(var(--orca-radius, 8px) + 2px);
         box-shadow: 0 6px 24px rgba(36, 39, 44, 0.08);
@@ -413,7 +412,8 @@
         display: flex;
         flex-direction: column;
         max-height: calc(100% - 16px);
-        overflow: hidden;
+        overflow: auto;
+        user-select: none;
       }
       header .bar {
         display: flex;
@@ -451,32 +451,16 @@
         outline: 2px solid var(--working-ink);
         outline-offset: 1px;
       }
-      header .place {
+      #office-location {
+        color: var(--orca-muted-foreground);
         font-weight: 600;
-        letter-spacing: 0.01em;
-        min-width: 0;
+        margin-right: auto;
       }
-      header .place small {
-        display: block;
-        font-weight: 400;
-        color: var(--orca-muted-foreground);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      #office-location[hidden] {
-        display: none;
-      }
-      header .counts {
+      header .tabs:last-child {
         margin-left: auto;
-        display: flex;
-        gap: 10px;
-        color: var(--orca-muted-foreground);
-        white-space: nowrap;
       }
-      header .working-count {
-        color: var(--working-ink);
-        font-weight: 700;
+      header:has(#roster:not([hidden]), #settings:not([hidden]), #detail.open) #ticker {
+        display: none;
       }
       /* An agent that just started needing you hops a few times. `translate` composes with the
          transform that places the pill. */
@@ -508,6 +492,8 @@
       #detail {
         position: relative;
         padding: 10px 34px 10px 12px;
+        overflow: auto;
+        overflow-wrap: anywhere;
         border-top: 1px solid rgba(36, 39, 44, 0.08);
         display: none;
       }
@@ -542,8 +528,7 @@
         margin-right: 6px;
       }
       #roster,
-      #settings,
-      #map {
+      #settings {
         overflow: auto;
         padding: 4px;
         border-top: 1px solid rgba(36, 39, 44, 0.08);
@@ -552,11 +537,13 @@
       #roster {
         display: flex;
         flex-direction: column;
-        overflow: hidden;
+        min-height: 0;
+        overflow: auto;
       }
       #roster-list {
         flex: 1 1 auto;
         min-height: 0;
+        padding: 0 2px;
         overflow: auto;
       }
       #settings {
@@ -571,15 +558,12 @@
         min-height: 0;
       }
       .roster-mode #settings {
-        max-height: 40%;
+        flex: 1;
       }
       .roster-mode #detail {
         max-height: 33%;
         overflow: auto;
         overflow-wrap: anywhere;
-      }
-      #roster .desk:empty {
-        display: none;
       }
       /* Settings is a small control deck: three sections behind a compact rail. */
       .deck-input {
@@ -590,35 +574,25 @@
         pointer-events: none;
       }
       .deck {
-        display: grid;
-        grid-template-columns: 72px minmax(0, 1fr);
-        min-height: 280px;
         background: rgba(250, 251, 252, 0.96);
         color: #24272c;
       }
       .deck-rail {
         display: flex;
-        flex-direction: column;
         gap: 3px;
-        padding: 8px 5px;
-        border-right: 1px solid rgba(36, 39, 44, 0.08);
+        padding: 5px;
+        border-bottom: 1px solid rgba(36, 39, 44, 0.08);
         background: rgba(36, 39, 44, 0.04);
       }
       .deck-button {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 2px;
-        padding: 9px 3px;
+        flex: 1;
+        text-align: center;
+        padding: 7px 3px;
         border-radius: 9px;
         color: #565e69;
-        font-size: 10px;
+        font-size: 12px;
         font-weight: 700;
         cursor: pointer;
-      }
-      .deck-button b {
-        font-size: 18px;
-        font-weight: 500;
       }
       #settings:has(#deck-office:checked) .deck-button[for='deck-office'],
       #settings:has(#deck-people:checked) .deck-button[for='deck-people'],
@@ -705,12 +679,6 @@
       .roster-tools select {
         max-width: 150px;
         text-overflow: ellipsis;
-      }
-      .roster-tools .seg {
-        grid-column: 1 / -1;
-      }
-      .roster-tools .seg span {
-        padding: 3px 6px;
       }
       .roster-summary {
         display: flex;
@@ -845,7 +813,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
         gap: 8px;
         min-height: 26px;
         padding: 2px;
@@ -854,9 +822,6 @@
       .setting > span:first-child {
         flex: 1 1 auto;
         min-width: 64px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
       }
       label.setting {
         flex-wrap: nowrap;
@@ -990,9 +955,7 @@
       .hub b,
       .hub small {
         position: relative;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        overflow-wrap: anywhere;
       }
       .hub b {
         font-size: 12px;
@@ -1033,10 +996,11 @@
       }
       #roster .row {
         display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
+        flex: 1;
+        min-width: 0;
         align-items: center;
         gap: 2px 8px;
-        width: 100%;
+        overflow-wrap: anywhere;
         padding: 6px 8px;
         border: 0;
         border-radius: var(--orca-radius, 8px);
@@ -1052,18 +1016,11 @@
       #roster .row.selected {
         background: var(--orca-accent, #333);
       }
-      #roster .row .dot {
-        grid-row: span 2;
-        margin: 0;
-      }
       #roster .name {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        font-size: 13px;
       }
       #roster .row-status {
-        grid-column: 3;
-        justify-self: end;
+        font-variant-numeric: tabular-nums;
         color: var(--orca-muted-foreground);
         font-size: 11px;
         font-weight: 600;
@@ -1071,6 +1028,12 @@
       #roster .row-status::before {
         margin-right: 3px;
         font-weight: 900;
+      }
+      #roster .row-status.waiting {
+        color: #854600;
+      }
+      #roster .row-status.blocked {
+        color: #a22e1b;
       }
       #roster .row-status.waiting::before {
         content: '!';
@@ -1087,17 +1050,7 @@
         color: var(--working-ink);
       }
       #roster .sub {
-        grid-column: 2;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
         color: var(--orca-muted-foreground);
-      }
-      #roster .desk {
-        grid-column: 3;
-        justify-self: end;
-        color: var(--orca-muted-foreground);
-        font-variant-numeric: tabular-nums;
       }
       #roster .empty {
         padding: 10px;
@@ -1119,15 +1072,24 @@
         white-space: pre-wrap;
         user-select: text;
       }
-      @media (max-width: 440px) {
+      @media (max-width: 400px) {
         header .bar {
-          gap: 5px 8px;
+          gap: 3px;
         }
-        header .counts {
-          flex: 1 0 100%;
-          flex-wrap: wrap;
-          gap: 2px 10px;
-          margin: 0;
+        header .tabs button, #counts button, #attention-tour {
+          padding-inline: 4px;
+        }
+        .roster-tools select {
+          max-width: 126px;
+          padding-inline: 6px;
+        }
+        .seg span {
+          padding-inline: 6px;
+        }
+      }
+      @media (max-height: 390px) {
+        #roster-list {
+          flex: none;
         }
       }
       @media (pointer: coarse) {
@@ -1148,21 +1110,22 @@
     <div id="office" aria-hidden="true" hidden></div>
     <header class="glass">
       <div class="bar">
-        <div class="place">Agent Headquarters<small id="office-location">New York</small></div>
+        <span id="office-location">New York</span>
         <div class="tabs" role="group" aria-label="Panel view">
           <button type="button" id="mode-office" aria-pressed="true">Office</button>
           <button type="button" id="mode-roster" aria-pressed="false">Roster</button>
         </div>
         <div class="tabs">
-          <button type="button" id="tab-agents" aria-controls="roster" aria-expanded="false">Agents</button>
           <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
         </div>
-        <div class="counts" id="counts">
-          <span class="working-count"><i class="dot working" aria-hidden="true"></i><span id="working-count">0 working</span></span>
-          <button type="button" id="tab-attention" aria-controls="attention-queue" aria-expanded="false"><i class="dot" aria-hidden="true"></i><span>0 need you</span></button>
-          <span><i class="dot" aria-hidden="true"></i><span id="done-count">0 done</span></span>
-          <button type="button" id="attention-tour" title="Show the next agent that needs you" hidden>Camera tour</button>
-        </div>
+      </div>
+      <div id="checking" role="status">Checking agents…</div>
+      <div id="counts" role="group" aria-label="Show agents" hidden>
+        <button type="button" data-filter="all" aria-controls="roster">All</button>
+        <button type="button" data-filter="needs" id="tab-attention" aria-controls="roster"></button>
+        <button type="button" data-filter="working" aria-controls="roster"></button>
+        <button type="button" data-filter="done" aria-controls="roster"></button>
+        <button type="button" id="attention-tour" aria-label="Camera tour" title="Show the next agent that needs you" hidden><span>Camera </span>Tour</button>
       </div>
       <div id="office-status" hidden>
         <div id="office-status-text" role="status"></div>
@@ -1175,22 +1138,10 @@
       <div id="source-health" role="status"></div>
       <ol id="ticker" aria-label="Recent activity" hidden></ol>
       <div id="inspect" hidden></div>
-      <section id="attention-queue" aria-labelledby="attention-heading" hidden>
-        <h2 id="attention-heading" tabindex="-1">Attention queue</h2>
-        <p class="attention-summary" role="status"></p>
-        <ol role="list"></ol>
-        <p class="attention-feedback" role="status"></p>
-      </section>
       <section id="roster" aria-label="Live agent roster" hidden>
         <div class="roster-tools">
           <input type="search" id="roster-search" placeholder="Search agents or tasks" aria-label="Search agents" />
-          <select id="roster-wing" aria-label="Workspace"></select>
-          <div class="seg seg-wide" id="roster-state" role="radiogroup" aria-label="Filter agents">
-            <label><input type="radio" name="rosterState" value="all" checked /><span>All</span></label>
-            <label><input type="radio" name="rosterState" value="needs" /><span>Need you</span></label>
-            <label><input type="radio" name="rosterState" value="working" /><span>Working</span></label>
-            <label><input type="radio" name="rosterState" value="done" /><span>Done</span></label>
-          </div>
+          <select id="roster-wing" aria-label="Workspace"><option value="">All workspaces</option></select>
         </div>
         <div class="roster-summary">
           <span id="roster-summary-text" aria-live="polite"></span>
@@ -1203,10 +1154,10 @@
         <input class="deck-input" type="radio" name="deck" id="deck-people" />
         <input class="deck-input" type="radio" name="deck" id="deck-view" />
         <div class="deck">
-          <div class="deck-rail" role="tablist" aria-label="Settings section">
-            <label for="deck-office" class="deck-button"><b>⌂</b><span>Office</span></label>
-            <label for="deck-people" class="deck-button"><b>☺</b><span>People</span></label>
-            <label for="deck-view" class="deck-button"><b>◐</b><span>View</span></label>
+          <div class="deck-rail">
+            <label for="deck-office" class="deck-button">Office</label>
+            <label for="deck-people" class="deck-button">People</label>
+            <label for="deck-view" class="deck-button">View</label>
           </div>
           <div class="deck-pages">
             <section class="deck-page office-page">
@@ -1282,7 +1233,7 @@
                 <label class="setting"><span>Hub weather<small>Rain, snow or bright sun at the windows.</small></span><input class="switch" type="checkbox" name="weather" /></label>
                 <label class="setting"><span>Christmas tree<small>A decorated tree with presents in every office.</small></span><input class="switch" type="checkbox" name="tree" /></label>
                 <label class="setting"><span>Activity ticker<small>Recent joins and state changes in the bar.</small></span><input class="switch" type="checkbox" name="ticker" /></label>
-                <label class="setting"><span>Desktop notifications<small>A notification when an agent starts needing you.</small></span><input class="switch" type="checkbox" name="notify" /></label>
+                <label class="setting"><span>Desktop notifications<small>When a local agent needs you.</small></span><input class="switch" type="checkbox" name="notify" /></label>
                 <label class="setting"><span>Battery saver<small>Half the frame rate and lighter shading.</small></span><input class="switch" type="checkbox" name="saver" /></label>
               </div>
             </section>

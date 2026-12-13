@@ -1,27 +1,23 @@
 import { watchAgents } from './agents.js'
 import { canOpenAgent, openAgentInOrca } from './agent-focus.js'
-import { createAttentionQueue, elapsedState, needsYou } from './attention-queue.js'
+import { elapsedState, groupAgents, needsYou, nextAttentionAgent } from './team.js'
 import { createOfficeLifecycle } from './office-lifecycle.js'
 import { graphicsReport } from './graphics-report.js'
 import { DEFAULT_HUB, HUBS, hubById } from './hubs.js'
 import { createTag, tagText } from './tags.js'
 
-const STATE_TEXT = { working: 'Working', waiting: 'Needs you', blocked: 'Blocked, needs you', done: 'Done' }
+const STATE_TEXT = { working: 'Working', waiting: 'Needs you', blocked: 'Blocked', done: 'Done' }
 const TAGS_HINT = { all: 'Every agent on the floor.', active: 'Working and waiting agents only.', off: 'No name tags on the floor.' }
-const ORDER = { waiting: 0, blocked: 0, working: 1, done: 2 }
 
 const $ = (id) => document.getElementById(id)
-let agents = []
+let team = groupAgents([])
 let selected = null
 let office = null // only while the scene is available and Office is selected
 let officeFailure = null
 let mode = 'office'
-let tab = null // 'attention' | 'agents' | 'settings' | null
-let selectedFromAttention = false
-let currentWing = null
-let rosterQuery = ''
-let rosterState = 'all'
-let rosterIncomplete = false
+let tab = null // 'settings', a status filter, or no overlay
+let returnTo = null
+let loaded = false
 let activity = []
 let activityId = 0
 
@@ -76,145 +72,161 @@ try {
 const setText = (el, text) => {
   if (el.textContent !== text) el.textContent = text
 }
-const rows = new Map() // agent key -> { el, set(agent) }
+let rows = new Map()
+const roster = $('roster')
+const rosterSearch = $('roster-search')
+const wingPicker = $('roster-wing')
+const filters = [...$('counts').querySelectorAll('[data-filter]')]
+const tour = $('attention-tour')
 const rosterList = $('roster-list')
 const rosterSummary = $('roster-summary-text')
 const rosterClear = $('roster-clear')
 const emptyRoster = Object.assign(document.createElement('div'), { className: 'empty' })
+const locationOf = (agent) => [agent.label, agent.workspace, agent.server || 'Local Orca'].filter(Boolean).join(' · ')
+const stateOf = (agent) => {
+  const state = STATE_TEXT[agent.state]
+  if (agent.stale) return `Last seen: ${state}`
+  if (agent.statusAt === null) return state
+  if (!agent.server) return `${state} · ${elapsedState(agent.since)}`
+  return `${state} · updated ${new Date(agent.since).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+}
 const makeRow = (key) => {
-  const el = document.createElement('button')
-  el.type = 'button'
-  el.innerHTML = `<i aria-hidden="true"></i><span class="name"></span><span class="row-status"></span><span class="sub"></span><span class="desk"></span>`
-  const [dot, name, status, sub, desk] = el.children
-  el.onclick = () => choose(key === selected ? null : key)
-  return {
-    el,
-    set(agent) {
-      el.className = 'row' + (key === selected ? ' selected' : '')
-      dot.className = agent.stale ? 'dot' : `dot ${agent.state}`
-      status.className = agent.stale ? 'row-status' : `row-status ${agent.state}`
-      setText(name, agent.title)
-      const wait = needsYou(agent.state) ? ` · ${sinceShort(agent.since)}` : ''
-      const state = agent.state === 'blocked' ? 'Blocked' : STATE_TEXT[agent.state]
-      setText(status, agent.stale ? `Last seen: ${state}` : state + wait)
-      setText(sub, [agent.label, agent.workspace].filter(Boolean).join(' · '))
-      const number = office?.deskOf(key)
-      setText(desk, office ? (number ? `Desk ${number}` : 'No desk') : '')
-    },
+  const el = document.createElement('div')
+  el.className = 'agent'
+  el.innerHTML = `<button type="button" class="row"><strong class="name"></strong><span class="sub"></span><span class="row-status"></span></button><button type="button" class="open-orca">Open in Orca</button>`
+  const [select, open] = el.children
+  const [name, sub, status] = select.children
+  select.onclick = () => {
+    const opener = activeFilter()
+    choose(fullRoster() && key === selected ? null : key)
+    if (selected && !fullRoster()) {
+      returnTo = opener
+      detailClose.focus()
+    }
   }
+  open.onclick = () => openInOrca(key)
+  return { el, select, open, name, sub, status }
 }
-const sinceShort = (at) => {
-  const minutes = Math.floor((Date.now() - at) / 60000)
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
-}
-const STATE_FILTER = {
-  all: () => true,
-  needs: needsYou,
-  working: (state) => state === 'working',
-  done: (state) => state === 'done',
-}
-// Search, state and wing narrow the roster; only the rows that pass are in the list, so arrow
-// keys move between visible rows alone.
-const visibleAgents = (sorted) => {
-  const query = rosterQuery.trim().toLowerCase()
-  return sorted.filter(
-    (a) =>
-      !(rosterState === 'needs' && a.stale) &&
-      STATE_FILTER[rosterState](a.state) &&
-      (!currentWing || a.workspace === currentWing) &&
-      (!query || [a.title, a.label, a.workspace, a.branch].some((text) => text?.toLowerCase().includes(query))),
-  )
+
+const fullRoster = () => mode === 'roster' || officeFailure !== null
+const activeFilter = () => filters.find((button) => button.dataset.filter === (tab ?? 'all'))
+const visibleAgents = () => {
+  const group = team[tab ?? 'all']
+  const query = rosterSearch.value.trim().toLowerCase()
+  const wing = wingPicker.value
+  if (!query && !wing) return group
+  return group.filter((a) => (!wing || a.workspace === wing) &&
+    (!query || [a.title, a.label, a.workspace, a.branch, a.server].some((text) => text?.toLowerCase().includes(query))))
 }
 // The workspaces in the wing picker, rebuilt only when the set changes so an open picker stays put.
-const wingPicker = $('roster-wing')
+const clearFilters = () => {
+  rosterSearch.value = ''
+  if (wingPicker.value) {
+    wingPicker.value = ''
+    office?.setOptions({ wing: null })
+  }
+}
 let wingsShown = ''
 const renderWings = () => {
-  const wings = [...new Set(agents.map((a) => a.workspace).filter(Boolean))]
+  const currentWing = wingPicker.value
+  const wings = [...new Set(team.all.map((a) => a.workspace).filter(Boolean))]
   if (currentWing && !wings.includes(currentWing)) wings.push(currentWing)
   wings.sort((a, b) => a.localeCompare(b))
   const shown = wings.join('\n')
   if (shown !== wingsShown) {
     wingsShown = shown
-    wingPicker.replaceChildren(new Option('All wings', ''), ...wings.map((wing) => new Option(wing, wing)))
+    wingPicker.replaceChildren(new Option('All workspaces', ''), ...wings.map((wing) => new Option(wing, wing)))
   }
   wingPicker.value = currentWing ?? ''
 }
-const renderRoster = (sorted) => {
-  renderWings()
-  const live = new Set(sorted.map((a) => a.key))
-  for (const [key, row] of rows) {
-    if (live.has(key)) continue
-    row.el.remove()
-    rows.delete(key)
-  }
-  const shown = visibleAgents(sorted)
-  setText(rosterSummary, `${shown.length} of ${sorted.length} agents`)
-  rosterClear.hidden = !rosterQuery && !currentWing && rosterState === 'all'
-  if (!shown.length) {
-    emptyRoster.textContent = sorted.length ? 'No agents match these filters.' :
-      rosterIncomplete ? 'No agents available to show.' : 'No agents running.'
-    return rosterList.replaceChildren(emptyRoster)
-  }
-  emptyRoster.remove()
-  const order = [...shown]
-  // Moving a focused row out and back in blurs it; put the focus back where it was.
+const renderRoster = () => {
+  const shown = visibleAgents()
+  const narrowed = rosterSearch.value || wingPicker.value
+  rosterClear.hidden = !narrowed
+  const count = `${shown.length} ${shown.length === 1 ? 'agent' : 'agents'}`
+  setText(rosterSummary, narrowed ? `${shown.length} of ${team[tab ?? 'all'].length} agents` :
+    tab === 'needs' && shown.length ? `${count} · oldest first` : count)
+
   const focused = rosterList.contains(document.activeElement) ? document.activeElement : null
+  const previous = focused?.closest('.agent')
+  const index = previous ? [...rosterList.children].indexOf(previous) : -1
+  const next = new Map()
   let at = rosterList.firstChild
-  for (const item of order) {
-    let el = item
-    if (!(item instanceof Element)) {
-      let row = rows.get(item.key)
-      if (!row) rows.set(item.key, (row = makeRow(item.key)))
-      row.set(item)
-      el = row.el
-    }
-    if (el === at) at = at.nextSibling
-    else rosterList.insertBefore(el, at)
+  for (const agent of shown) {
+    const row = rows.get(agent.key) ?? makeRow(agent.key)
+    next.set(agent.key, row)
+    row.select.classList.toggle('selected', agent.key === selected)
+    setText(row.name, agent.title)
+    const desk = office?.deskOf(agent.key)
+    const location = locationOf(agent)
+    setText(row.sub, location + (desk ? ` · Desk ${desk}` : ''))
+    row.status.className = agent.stale ? 'row-status' : `row-status ${agent.state}`
+    setText(row.status, stateOf(agent))
+    row.open.hidden = !canOpenInOrca(agent)
+    setOpenState(row.open, agent.key)
+    row.open.setAttribute('aria-label', `${row.open.textContent}: ${agent.title}, ${location}`)
+    if (at === row.el) at = at.nextSibling
+    else rosterList.insertBefore(row.el, at)
   }
-  // Whatever is left after the last visible row is filtered out or an unused heading.
+  rows = next
   while (at) {
-    const next = at.nextSibling
+    const nextSibling = at.nextSibling
     at.remove()
-    at = next
+    at = nextSibling
   }
-  if (focused && document.activeElement !== focused && focused.isConnected) focused.focus({ preventScroll: true })
+  if (!shown.length) {
+    emptyRoster.textContent = narrowed ? 'No agents match these filters.' :
+      team.incomplete ? 'No matches from connected workspaces.' :
+      tab === 'needs' ? 'Nobody needs you right now.' : !team.all.length ? 'No agents running.' : 'No agents in this state.'
+    rosterList.append(emptyRoster)
+  }
+  if (focused?.isConnected && !focused.hidden) {
+    if (document.activeElement !== focused) focused.focus({ preventScroll: true })
+  } else if (focused) {
+    const nearest = previous?.isConnected ? previous : rosterList.children[Math.min(index, shown.length - 1)]
+    ;(nearest?.querySelector('.row') ?? activeFilter()).focus()
+  }
 }
 
 const detail = $('detail')
 detail.innerHTML = `<button type="button" class="close" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div><button type="button" class="open-orca" hidden>Open in Orca</button><button type="button" class="back">Back to floor</button>`
 const detailClose = detail.querySelector('.close')
 const detailBack = detail.querySelector('.back')
-detailClose.onclick = () => {
-  const row = rows.get(selected)?.el
-  const fromAttention = selectedFromAttention
+const closeDetail = () => {
+  const target = returnTo ?? rows.get(selected)?.select
   choose(null)
-  if (!fromAttention && fullRoster()) (row?.isConnected ? row : rosterSearch).focus()
+  if (target?.isConnected) target.focus()
+  else if (fullRoster()) rosterSearch.focus()
 }
-detailBack.onclick = () => choose(null)
+detailClose.onclick = detailBack.onclick = closeDetail
 const openButton = detail.querySelector('.open-orca')
 const canOpenInOrca = (agent) => canOpenAgent(agent, orca.api)
-const openInOrca = async (agent) => {
+const opening = new Set()
+let failed = null
+const setOpenState = (button, key) => {
+  button.setAttribute('aria-disabled', String(opening.has(key)))
+  setText(button, opening.has(key) ? 'Opening…' : failed === key ? 'Retry open' : 'Open in Orca')
+}
+const openInOrca = async (key) => {
+  const agent = team.live.find((a) => a.key === key)
+  if (opening.has(key) || !canOpenInOrca(agent)) return
+  opening.add(key)
+  failed = null
+  render()
+  let opened = false
   try {
-    return await openAgentInOrca(agent, (name, input) => orca.plugin.request(name, input), orca.api)
+    opened = await openAgentInOrca(agent, (name, input) => orca.plugin.request(name, input), orca.api)
   } catch (error) {
     console.warn(`[hq] could not open the agent in Orca (${error?.code ?? error})`)
-    return false
   }
+  opening.delete(key)
+  if (!opened) failed = key
+  render()
 }
-let detailFeedbackTimer
-openButton.onclick = async () => {
-  const agent = agents.find((a) => a.key === selected)
-  if (!canOpenInOrca(agent) || await openInOrca(agent) || agent.key !== selected) return
-  setText(openButton, 'Could not open')
-  clearTimeout(detailFeedbackTimer)
-  detailFeedbackTimer = setTimeout(() => setText(openButton, 'Open in Orca'), 2500)
-}
+openButton.onclick = () => openInOrca(selected)
 const renderDetail = () => {
   detailBack.hidden = !office
-  if (tab === 'attention') return detail.classList.remove('open')
+  if (tab === 'settings' || (!fullRoster() && tab)) return detail.classList.remove('open')
   if (selected === 'you') {
     const [where, status] = detail.querySelectorAll('.meta')
     setText(detail.querySelector('.title'), 'You')
@@ -225,81 +237,87 @@ const renderDetail = () => {
     detail.classList.add('open')
     return
   }
-  const agent = agents.find((a) => a.key === selected)
+  const agent = team.all.find((a) => a.key === selected)
   detail.classList.toggle('open', !!agent)
   if (!agent) return
   const [where, status] = detail.querySelectorAll('.meta')
   setText(detail.querySelector('.title'), agent.title)
-  setText(where, [agent.label, agent.workspace, agent.branch].filter(Boolean).join(' · '))
+  setText(where, [locationOf(agent), agent.branch].filter(Boolean).join(' · '))
   status.firstChild.className = agent.stale ? 'dot' : `dot ${agent.state}`
-  setText(status.lastChild, agent.stale ? `Last seen: ${STATE_TEXT[agent.state]}` : `${STATE_TEXT[agent.state]} · ${elapsedState(agent.since)}`)
+  setText(status.lastChild, stateOf(agent))
+  setOpenState(openButton, agent.key)
   const canOpen = canOpenInOrca(agent)
   if (!canOpen && document.activeElement === openButton) detailClose.focus()
   openButton.hidden = !canOpen
 }
 
-const attentionTrigger = $('tab-attention')
-const attention = createAttentionQueue({
-  trigger: attentionTrigger,
-  tour: $('attention-tour'),
-  panel: $('attention-queue'),
-  canOpen: canOpenInOrca,
-  onToggle: () => openTab('attention'),
-  onSelect: (key) => {
-    tab = null
-    choose(key)
-    selectedFromAttention = true
-    detailClose.focus()
-  },
-  onOpen: openInOrca,
-  onTour: (key) => choose(key, true),
-})
-const fullRoster = () => mode === 'roster' || officeFailure !== null
 const render = () => {
-  setText($('working-count'), `${agents.filter((agent) => !agent.stale && agent.state === 'working').length} working`)
-  setText($('done-count'), `${agents.filter((agent) => !agent.stale && agent.state === 'done').length} done`)
-  attention.render(agents, { visible: tab === 'attention', hasOffice: Boolean(office), selected })
-
-  const roster = fullRoster()
-  document.body.classList.toggle('roster-mode', roster)
+  const full = fullRoster()
+  const settingsOpen = tab === 'settings'
+  roster.hidden = !loaded || settingsOpen || (!full && !tab)
+  document.body.classList.toggle('roster-mode', full)
   $('mode-office').setAttribute('aria-pressed', String(mode === 'office'))
   $('mode-roster').setAttribute('aria-pressed', String(mode === 'roster'))
   document.body.classList.toggle('office-ready', !!office)
-  $('tab-agents').hidden = roster
-  $('office-location').hidden = roster
-  $('office').hidden = roster
-  $('backdrop').hidden = roster
-  for (const name of ['agents', 'settings']) $(`tab-${name}`).setAttribute('aria-expanded', String(tab === name))
-  $('roster').hidden = tab === 'attention' || (!roster && tab !== 'agents')
-  $('settings').hidden = tab !== 'settings'
-  if (!$('roster').hidden) renderRoster([...agents].sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.since - a.since))
+  $('office-location').hidden = full
+  $('office').hidden = full
+  $('backdrop').hidden = full
+  $('tab-settings').setAttribute('aria-expanded', String(settingsOpen))
+  $('settings').hidden = !settingsOpen
+  $('counts').hidden = !loaded
+  $('checking').hidden = loaded
+  $('tab-attention').classList.toggle('pending', team.needs.length > 0)
+  for (const button of filters) {
+    const group = button.dataset.filter
+    const size = team[group].length
+    setText(button, group === 'all' ? 'All' : group === 'needs' ? `${size} need${size === 1 ? 's' : ''} you` : `${size} ${group}`)
+    button.setAttribute('aria-pressed', String(!roster.hidden && group === (tab ?? 'all')))
+  }
+  const hideTour = !office || !team.needs.length
+  if (hideTour && document.activeElement === tour) $('tab-attention').focus()
+  tour.hidden = hideTour
+  if (tab || full) inspect.hidden = true
+  if (!roster.hidden) renderRoster()
   renderDetail()
 }
 
 const choose = (key, cinematic = false) => {
-  const restoreFocus = !key && selectedFromAttention && detail.contains(document.activeElement)
-  selectedFromAttention = false
-  if (key !== selected) {
-    clearTimeout(detailFeedbackTimer)
-    setText(openButton, 'Open in Orca')
-  }
+  returnTo = null
   selected = key
-  office?.select(key, cinematic)
-  // The full roster stays in place when a row opens its detail card.
-  if (key && !fullRoster()) tab = null
+  if (!fullRoster()) tab = null
+  office?.select(team.offline.some((a) => a.key === key) ? null : key, cinematic)
   render()
-  if (restoreFocus) attentionTrigger.focus()
 }
 
-const openTab = (name) => {
-  tab = tab === name ? null : name
+for (const button of filters) {
+  button.onclick = () => {
+    const filter = button.dataset.filter
+    const close = tab === filter && !rosterSearch.value && !wingPicker.value
+    clearFilters()
+    tab = close ? null : filter
+    selected = null
+    office?.select(null)
+    render()
+    if (!roster.hidden) (rosterList.querySelector('.row') ?? button).focus()
+  }
+}
+tour.onclick = () => {
+  const next = nextAttentionAgent(team.needs, selected)
+  if (!next) return
+  clearFilters()
+  tab = null
+  choose(next.key, true)
+}
+$('tab-settings').onclick = () => {
+  tab = tab === 'settings' ? null : 'settings'
   render()
 }
-$('tab-agents').onclick = () => openTab('agents')
-$('tab-settings').onclick = () => openTab('settings')
-// Arrow keys, Home and End move between roster rows; Enter or Space selects, as for any button.
-// Down from the search field steps into the list.
-const rosterSearch = $('roster-search')
+addEventListener('pointerdown', (event) => {
+  if (tab && !event.target.closest('header')) {
+    tab = null
+    render()
+  }
+})
 $('roster').addEventListener('keydown', (e) => {
   const list = [...rosterList.querySelectorAll('.row')]
   if (e.target === rosterSearch && e.key === 'ArrowDown' && list.length) {
@@ -312,29 +330,14 @@ $('roster').addEventListener('keydown', (e) => {
   e.preventDefault()
   list[Math.max(0, Math.min(list.length - 1, to))].focus()
 })
-rosterSearch.addEventListener('input', () => {
-  rosterQuery = rosterSearch.value
-  render()
-})
-$('roster-state').addEventListener('change', (e) => {
-  rosterState = e.target.value
-  render()
-})
-// A wing narrows the roster and highlights that workspace in the office.
-wingPicker.addEventListener('change', () => {
-  currentWing = wingPicker.value || null
-  applyOptions()
-  render()
-})
+rosterSearch.addEventListener('input', renderRoster)
+wingPicker.onchange = () => {
+  office?.setOptions({ wing: wingPicker.value || null })
+  renderRoster()
+}
 rosterClear.onclick = () => {
-  rosterQuery = ''
-  rosterState = 'all'
-  currentWing = null
-  rosterSearch.value = ''
-  for (const radio of document.querySelectorAll('input[name="rosterState"]')) radio.checked = radio.value === 'all'
-  wingPicker.value = ''
-  applyOptions()
-  render()
+  clearFilters()
+  renderRoster()
   rosterSearch.focus()
 }
 
@@ -345,14 +348,14 @@ const TICKER_SIZE = 3
 const ticker = $('ticker')
 const ticks = new Map() // activity id -> element
 const noteActivity = (next) => {
-  const before = new Map(agents.map((a) => [a.key, a]))
-  const staleKeys = new Set(next.filter((a) => a.stale).map((a) => a.key))
-  activity = activity.filter((item) => !staleKeys.has(item.key))
+  const before = new Map(team.all.map((a) => [a.key, a]))
+  const live = new Map(next.live.map((a) => [a.key, a.state]))
+  activity = activity.filter((item) => live.get(item.key) === item.state)
   const at = Date.now()
-  for (const agent of next) {
+  for (const agent of next.live) {
     const prior = before.get(agent.key)
     // Losing coverage or regaining it is not an observed agent transition.
-    if (agent.stale || prior?.stale) continue
+    if (prior?.stale) continue
     const was = prior?.state
     let what = null
     if (was === undefined) what = 'joined'
@@ -381,7 +384,7 @@ const renderTicker = () => {
         time.dateTime = new Date(item.at).toISOString()
         time.textContent = new Date(item.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
         li.firstChild.title = `Show ${item.title}`
-        li.firstChild.onclick = () => agents.some((a) => a.key === item.key) && choose(item.key)
+        li.firstChild.onclick = () => choose(item.key)
         ticks.set(item.id, li)
       }
       return li
@@ -467,8 +470,7 @@ const BREAKS_HINT = {
   mingle: 'Finished agents hop between hangouts and seek each other out.',
 }
 const applyOptions = () => {
-  const { hub, ...options } = settings // the hub goes through setHub
-  const { city, saver, tagLabel, breaks } = options
+  const { city, saver, tagLabel, breaks } = settings
   $('backdrop').classList.toggle('skyline-off', !city)
   document.body.classList.toggle('saver', saver)
   for (const { agent, tag } of PREVIEW) {
@@ -476,9 +478,9 @@ const applyOptions = () => {
     tag.set({ ...agent, main, sub })
   }
   $('breaks-hint').textContent = BREAKS_HINT[breaks]
-  $('tags-hint').textContent = TAGS_HINT[options.tags]
+  $('tags-hint').textContent = TAGS_HINT[settings.tags]
   renderTicker()
-  office?.setOptions({ ...options, wing: currentWing })
+  office?.setOptions({ ...settings, wing: wingPicker.value || null })
 }
 
 const { elements } = form
@@ -506,24 +508,24 @@ form.addEventListener('change', (event) => {
 
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
-  if (tab === 'attention') {
-    openTab('attention')
-    attentionTrigger.focus()
-    return
+  if (tab === 'settings') {
+    tab = null
+    render()
+    $('tab-settings').focus()
+  } else if (selected) closeDetail()
+  else if (tab) {
+    const opener = activeFilter()
+    tab = null
+    render()
+    opener.focus()
   }
-  const row = rows.get(selected)?.el
-  const opener = tab && $(`tab-${tab}`)
-  const detailFocused = detail.contains(document.activeElement)
-  const fromAttention = selectedFromAttention
-  tab = null
-  choose(null)
-  if (opener && !opener.hidden) opener.focus()
-  else if (!fromAttention && detailFocused && fullRoster()) (row?.isConnected ? row : rosterSearch).focus()
 })
 // Keep elapsed times current without replacing a focused queue control.
 setInterval(() => {
   if (selected) renderDetail()
-  attention.refreshElapsed()
+  if (!roster.hidden) {
+    for (const agent of visibleAgents()) setText(rows.get(agent.key).status, stateOf(agent))
+  }
 }, 30000)
 
 const renderSourceHealth = (sources) => {
@@ -532,22 +534,26 @@ const renderSourceHealth = (sources) => {
       : s.kind === 'server' ? `Paired host “${s.label || s.id}”` : s.label
     return Number.isFinite(s.updatedAt) ? `${label} (last updated ${new Date(s.updatedAt).toLocaleString()})` : label
   })
-  rosterIncomplete = unavailable.length > 0
-  const message = rosterIncomplete ? `Not live: ${unavailable.join(', ')}.` : ''
+  const message = unavailable.length ? `Not live: ${unavailable.join(', ')}.` : ''
   const fallback = sources.some((s) => s.kind === 'focused' && !s.stale) ? ' Using focused workspace fallback.' : ''
   setText($('source-health'), (message + fallback).trim())
 }
 
 // The office places everyone on its first sync, so it must not sync before the roster loads.
-let loaded = false
-watchAgents((next, sources = []) => {
+watchAgents((agents, sources = []) => {
+  const next = groupAgents(agents, sources)
   if (loaded) noteActivity(next)
-  agents = next
+  team = next
   loaded = true
   renderSourceHealth(sources)
+  renderWings()
   renderTicker()
-  if (selected && selected !== 'you' && !agents.some((a) => a.key === selected)) choose(null)
-  office?.setAgents(agents)
+  if (selected && selected !== 'you' && !team.all.some((a) => a.key === selected)) {
+    if (detail.contains(document.activeElement)) closeDetail()
+    else choose(null)
+  }
+  office?.setAgents(team)
+  if (team.offline.some((a) => a.key === selected)) office?.select(null)
   render()
 })
 
@@ -581,8 +587,8 @@ const lifecycle = createOfficeLifecycle({
     setOfficeStatus()
     showHub()
     applyOptions()
-    if (loaded) scene.setAgents(agents)
-    scene.select(selected)
+    if (loaded) scene.setAgents(team)
+    scene.select(team.offline.some((a) => a.key === selected) ? null : selected)
     void syncHub()
     render()
   },
@@ -615,7 +621,7 @@ const setMode = (next) => {
   try {
     localStorage.setItem(MODE_KEY, mode)
   } catch {}
-  if (tab === 'agents') tab = null
+  tab = null
   if (mode === 'roster') {
     lifecycle.setVisible(false)
     office = null

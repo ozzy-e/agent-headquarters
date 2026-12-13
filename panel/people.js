@@ -1,7 +1,7 @@
 // The people in the office: one Rocketbox avatar per agent, driven by real motion capture.
 //
 // loadCast(gltf) loads the avatars and clips once. createCast(scene, kit, floor) then gives:
-//   sync(agents, firstSync)  agents: [{ key, state, desk, workspace }]. Each person sits at their
+//   sync(agents, firstSync, offline)  agents: [{ key, state, desk, workspace }]. Each person sits at their
 //                            desk while the agent works or needs you, and hangs out in the office's
 //                            social places when it is done: sitting in a lounge, at a café table,
 //                            or standing at the coffee bar or a game, now and then moving on to
@@ -748,7 +748,14 @@ export function createCast(scene, kit, floor) {
     setBreaks(style) {
       breaks = BREAKS[style] === undefined ? BREAKS.relax : BREAKS[style]
     },
-    sync(agents, firstSync) {
+    sync(agents, firstSync, offline = []) {
+      // A lost connection is not a departure. Stop showing the last action immediately.
+      for (const { key } of offline) {
+        const person = people.get(key)
+        if (!person) continue
+        if (person.place?.kind === 'desk') person.place.desk.chair('tucked')
+        remove(person)
+      }
       const keep = new Set()
       for (const agent of agents) {
         let person = people.get(agent.key)
@@ -774,7 +781,7 @@ export function createCast(scene, kit, floor) {
             if (place.kind === 'desk') place.desk.chair('ready', { duration: 0.8 })
             startWalking(person)
           }
-            person.ackUntil = performance.now() + 1400
+          person.ackUntil = performance.now() + 1400
           continue
         }
         keep.add(agent.key)
@@ -839,11 +846,12 @@ export function createCast(scene, kit, floor) {
     },
     head(key) {
       const person = people.get(key)
-      return person ? person.head.getWorldPosition(headPosition) : null
+      return person?.root.visible ? person.head.getWorldPosition(headPosition) : null
     },
     pick(raycaster) {
-      const hits = raycaster.intersectObjects([...people.values()].map((p) => p.hit))
-      return hits.length ? [...people.values()].find((p) => p.hit === hits[0].object).key : null
+      const visible = [...people.values()].filter((person) => person.root.visible)
+      const hits = raycaster.intersectObjects(visible.map((person) => person.hit))
+      return hits.length ? visible.find((person) => person.hit === hits[0].object).key : null
     },
     dispose() {
       for (const person of people.values()) remove(person)

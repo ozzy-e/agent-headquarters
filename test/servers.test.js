@@ -22,9 +22,8 @@ test('paired servers namespace agent rows and report an unreachable host even wi
 
   assert.deepEqual(servers, ['Workspace', 'Laptop'])
   assert.ok(Number.isFinite(sources[0].updatedAt))
-  assert.equal(sources[1].updatedAt, undefined)
-  assert.deepEqual(sources.map(({ updatedAt, ...source }) => source), [
-    { kind: 'server', id: 'Workspace', label: 'Workspace', stale: false },
+  assert.deepEqual(sources, [
+    { kind: 'server', id: 'Workspace', label: 'Workspace', stale: false, updatedAt: sources[0].updatedAt },
     { kind: 'server', id: 'Laptop', label: 'Laptop', stale: true },
   ])
   assert.ok(agents.every((a) => a.stale === false))
@@ -67,6 +66,12 @@ test('paired host disconnect and discovery failure keep last-good rows until rec
   })
   const rows = (snapshot) => snapshot.agents.map(({ terminalId, state, stale }) => [terminalId, state, stale])
   assert.deepEqual(rows(await read()), [['A:p1', 'waiting', false], ['B:p2', 'working', false]])
+
+  a = [row('p1', 'unknown')]
+  b = [row('p2', 'blocked', { updatedAt: null })]
+  const malformed = await read()
+  assert.deepEqual(rows(malformed), [['A:p1', 'waiting', true], ['B:p2', 'blocked', false]])
+  assert.equal(malformed.agents[1].stateStartedAt, null)
 
   a = null
   b = [row('p2', 'done')]

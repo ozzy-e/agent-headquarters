@@ -3,9 +3,9 @@
 // is the plugin's own storage key `notify` (anything but `false` means on).
 
 import { cleanTitle } from '../panel/title.js'
+import { needsYou } from '../panel/team.js'
 
 export const NOTIFY_KEY = 'notify'
-const NEEDS_YOU = new Set(['waiting', 'blocked'])
 // A state older than this when we first hear of the pane is history (the worker just started), not news.
 const FRESH_MS = 10000
 // One pane flapping between states must not notify more than this often.
@@ -34,7 +34,7 @@ export function createNotifier(orca, now = Date.now) {
   return async function onStatus(event) {
     const before = states.get(event.paneKey)
     states.set(event.paneKey, event.state)
-    if (!NEEDS_YOU.has(event.state) || NEEDS_YOU.has(before)) return
+    if (!needsYou(event.state) || needsYou(before)) return
     const startedAt = event.mainAgent?.stateStartedAt ?? event.receivedAt
     if (before === undefined && event.receivedAt - startedAt > FRESH_MS) return
     if (now() - (notifiedAt.get(event.paneKey) ?? -Infinity) < QUIET_MS) return

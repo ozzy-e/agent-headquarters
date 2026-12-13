@@ -4,8 +4,7 @@
 // hangouts once the desks are taken.
 //
 // createOffice(host, { onPick }) renders into `host` and resolves once the office is built:
-//   setAgents(agents)  seats agents ({ key, state, workspace, title }) at desks; each desk keeps
-//                      its agent for life; the monitor and wall boards follow their state
+//   setAgents(team)    seats live agents and updates the wall boards from the same counts
 //   deskOf(key)        the desk number (1-based) an agent sits at, or null
 //   select(key|null)   focuses that person and brings their name tag forward; null fits the floor
 //   setOptions(o)      tags ('all' | 'active' | 'off'), tagLabel ('agent' | 'task' | 'project'),
@@ -33,6 +32,7 @@ import { loadCast, createCast } from './people.js'
 import { createTag, hueOf, tagText } from './tags.js'
 import { createTree } from './tree.js'
 import { DEFAULT_HUB, hubById } from './hubs.js'
+import { needsYou } from './team.js'
 
 const LIGHTMAP_SCALE = 4 // must match tools/build_office.py
 const BAKED_EXPOSURE = 2 ** 0.4 // Blender's view exposure (EXPOSURE stops in build_office.py)
@@ -318,8 +318,7 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
       }
       const facade = extendFacade(interior.facade, storeyHeight)
       next = {
-        group: interior.group,
-        desks: interior.desks,
+        ...interior,
         facade,
         view: windows.view,
         floor: {
@@ -347,25 +346,25 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
     for (let i = 0; i < desks.length; i++) desks[i].setPose(poses[i])
     cast.changeFloor(next?.floor ?? newYorkFloor, castRoster)
     localTime = timeZone
+    grade = hubGrade ?? hubById(id).grade
     spot = treeSpot
     placeTree()
     applyDaylight(true)
     placeTags()
     weatherType = hubWeather
     buildWeather()
-    grade = hubGrade ?? hubById(id).grade
     gradeColor.setHex(grade.sky)
     document.documentElement.style.setProperty('--grade', grade.ink)
-    activeInterior?.setBoardView?.(boardView([...agentsByKey.values()]))
+    if (team) activeInterior?.setBoardView(boardView(team))
   }
   kit.chairs = createChairBatch(scene, kit.chair, newYorkDesks.length)
-  const desks = newYorkDesks.map((pose, index) => buildDesk(scene, kit, layout.desk, pose, index))
+  const desks = newYorkDesks.map((pose) => buildDesk(scene, kit, layout.desk, pose))
   const ceoDesk = buildDesk(scene, kit, {
     seatX: -0.85,
     screens: [{ x: 0.225, y: 0.887, z: 0.37, w: 0.33, h: 0.20 }],
     lamp: { x: 0.23, y: 1.095, z: -0.58 },
     chairColor: 0xb48657,
-  }, EXECUTIVE_DESK, desks.length)
+  }, EXECUTIVE_DESK)
   ceoDesk.agent = 'you'
   ceoDesk.show('done')
   ceoDesk.chair('seated')
@@ -491,7 +490,6 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
     const [main, sub] = tagText(agent, tagLabel)
     return { state: agent.state, kind: agent.kind, label: agent.label, workspace: agent.workspace, main, sub, title: agent.title }
   }
-  const needsYou = (state) => state === 'waiting' || state === 'blocked'
   const syncTags = (agents) => {
     const live = new Set(agents.map((a) => a.key))
     for (const [key, entry] of tags) {
@@ -569,7 +567,7 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
   const games = createGames(scene, cast)
   // What a change of state looks like: a cheer when a task finishes, a wave when an agent needs
   // you, both arms up when it is blocked.
-  let lastStates = new Map()
+  let team
   const GESTURE_FOR = { done: 'cheer', waiting: 'wave', blocked: 'distress' }
   const react = (agent, before) => {
     if (before && before !== agent.state && GESTURE_FOR[agent.state]) cast.gesture(agent.key, GESTURE_FOR[agent.state])
@@ -581,13 +579,9 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
   let synced = false
   // The wall boards need a compact, stable view of the team. Needs-you agents come first, oldest
   // first, so the queue reads the same as the bar's "need you" cycle.
-  const boardView = (list) => {
-    const needs = list
-      .filter((a) => a && (a.state === 'waiting' || a.state === 'blocked'))
-      .sort((a, b) => a.since - b.since)
-      .map((a) => ({ label: a.label || a.title || a.kind || 'Agent', workspace: a.workspace || '' }))
+  const boardView = ({ live, needs, working, done, incomplete }) => {
     const counts = new Map()
-    for (const a of list) {
+    for (const a of live) {
       const name = a?.workspace || 'No workspace'
       counts.set(name, (counts.get(name) ?? 0) + 1)
     }
@@ -596,12 +590,16 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
     return {
       needs,
-      working: list.filter((a) => a?.state === 'working').length,
-      done: list.filter((a) => a?.state === 'done').length,
+      incomplete,
+      working: working.length,
+      done: done.length,
       projects,
     }
   }
-  const setAgents = (agents) => {
+  const setAgents = (next) => {
+    team = next
+    const agents = team.live
+    const previous = agentsByKey
     agentsByKey = new Map(agents.map((a) => [a.key, a]))
     for (const [key, desk] of seatOf) {
       if (agentsByKey.has(key)) continue
@@ -623,12 +621,11 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
     // People are placed on the first sync and walk for every change after it.
     castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null, workspace: a.workspace, kind: a.kind }]))
     castRoster.set(CEO.key, CEO)
-    cast.sync(castRoster.values(), !synced)
-    if (synced) for (const agent of agents) react(agent, lastStates.get(agent.key))
-    lastStates = new Map(agents.map((a) => [a.key, a.state]))
+    cast.sync(castRoster.values(), !synced, team.offline)
+    if (synced) for (const agent of agents) react(agent, previous.get(agent.key)?.state)
     synced = true
     syncTags([...agents, CEO_TAG])
-    activeInterior?.setBoardView?.(boardView(agents))
+    activeInterior?.setBoardView(boardView(team))
   }
 
   // Fit the occupied floor at every width; only the outer edges of the brick facade can bleed.
@@ -1247,7 +1244,7 @@ function createWeatherOverlay(scene, room, windows, type, material, offset) {
   return {
     group,
     tick(now) {
-      if (!group.visible || type === 'sun' || now - drawn < 90) return
+      if (REDUCED_MOTION || !group.visible || type === 'sun' || now - drawn < 90) return
       drawn = now
       drawWeather(texture.image, type, now)
       texture.needsUpdate = true
@@ -1317,7 +1314,7 @@ function buildLight(scene, layout) {
 // the desk lamp's glow, whose amber means the agent needs you, and the task chair. The lamp is
 // an emissive bulb and an additive pool of light on the desktop, not a real light: twelve point
 // lights would be shaded on every pixel of the room every frame, even while switched off.
-function buildDesk(scene, kit, desk, at, index) {
+function buildDesk(scene, kit, desk, at) {
   const group = new THREE.Group()
   const seat = { pelvis: new THREE.Vector3(), yaw: 0 }
   scene.add(group)
