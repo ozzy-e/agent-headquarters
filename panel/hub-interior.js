@@ -10,7 +10,6 @@ const QUARTER_TURN = Math.PI / 2
 const CHAIR_RADIUS = 0.3 // half the footprint of a task chair, for walking routes
 const DARK = 0x20262c
 const WHITE = 0xe1e5e3
-const TEAL = 0x317c78
 const AMBER = 0xdfa13e
 const PLANT = 0x487246
 const LEAF = 0x6f9254
@@ -77,7 +76,7 @@ function createKit(group, hub) {
   const materials = new Map()
   const textures = []
   const liveBoards = []
-  const emptyBoardView = { needs: [], working: 0, done: 0, projects: [] }
+  const emptyBoardView = { needs: [], working: 0, done: 0, projects: [], incomplete: true }
   let boardSnapshot = JSON.stringify(emptyBoardView)
   const obstacles = []
   const surfaces = new Set()
@@ -204,9 +203,10 @@ function createKit(group, hub) {
     // Copy into a stable shape so equivalent data never causes another canvas upload.
     const next = {
       needs: view.needs.map(({ label, workspace }) => ({ label, workspace })),
+      incomplete: view.incomplete,
       working: view.working,
       done: view.done,
-      projects: view.projects.map(({ name, count }) => ({ name, count })),
+      projects: view.projects,
     }
     const snapshot = JSON.stringify(next)
     if (snapshot === boardSnapshot) return
@@ -362,10 +362,10 @@ function paintLiveBoard(hub, { map, live, title, subtitle, screen }, view) {
       fill(mark, 29, 201, 8, 83)
       g.fillStyle = ink
       g.font = 'bold 34px sans-serif'
-      g.fillText('ALL CLEAR', 55, 240)
+      g.fillText(view.incomplete ? 'PARTIAL VIEW' : 'ALL CLEAR', 55, 240)
       g.fillStyle = muted
       g.font = 'bold 17px monospace'
-      g.fillText('NO ONE IS WAITING ON YOU', 55, 273)
+      g.fillText(view.incomplete ? 'CHECK THE ROSTER FOR UPDATES' : 'NO ONE IS WAITING ON YOU', 55, 273)
     }
     for (const [i, need] of view.needs.slice(0, 3).entries()) {
       const y = 191 + i * 47
@@ -405,7 +405,7 @@ function paintLiveBoard(hub, { map, live, title, subtitle, screen }, view) {
   if (!view.projects.length) {
     g.fillStyle = muted
     g.font = 'bold 19px monospace'
-    g.fillText('NO PROJECT ACTIVITY', 29, 310)
+    g.fillText(view.incomplete ? 'CHECK THE ROSTER FOR UPDATES' : 'NO PROJECT ACTIVITY', 29, 310)
     return
   }
   for (const [i, project] of view.projects.slice(0, 4).entries()) {
@@ -722,20 +722,6 @@ function meeting(k, layout, chair, [shape, w, d, perSide, title]) {
 
 // Specialist furniture is assembled from the same construction kit, but each suite has an
 // authored footprint and one or two objects that only belong in that team's workplace.
-function espresso(k, x, y, z) {
-  const { box, cyl } = k
-  box('dark', x, y, z, 0.73, 0.08, 0.43)
-  box('steel', x, y + 0.071, z - 0.104, 0.68, 0.36, 0.24)
-  box('steel', x, y + 0.31, z + 0.025, 0.71, 0.12, 0.16)
-  box('dark', x, y + 0.348, z + 0.116, 0.26, 0.058, 0.026)
-  for (const dx of [-0.165, 0.165]) {
-    cyl('steel', x + dx, y + 0.232, z + 0.112, 0.053, 0.085)
-    mug(k, x + dx, y + 0.08, z + 0.112, k.hub.mark)
-  }
-  cyl('dark', x + 0.56, y, z - 0.007, 0.19, 0.23)
-  cyl('enamel', x + 0.56, y + 0.23, z - 0.007, 0.14, 0.14, 0xa99785)
-}
-
 function printer({ box, rod }, x, y, z, color) {
   const w = 0.63
   box('dark', x, y, z, w, 0.098, 0.56)
@@ -815,7 +801,7 @@ function statusConsole(k, x, z, w, title, subtitle = 'SERVICE TELEMETRY', kind =
 }
 
 function seattle(k) {
-  const { hub, box, board } = k
+  const { hub, board } = k
   mat(k, 6.01, -5.95, 2.47, 2.91, 0x415b6a)
   statusConsole(k, 6.04, -5.87, 1.98, 'SERVICE HEALTH')
   backDisplay(k, 'network', true)
@@ -881,7 +867,7 @@ function robot(k, x, y, z, hand = 1, size = 1) {
 }
 
 function boston(k) {
-  const { box, board } = k
+  const { board } = k
   testBay(k, 6.04, -6.00, 2.47, 2.54, 0xaabec1)
   bench(k, 6.02, -6.22, 1.99, 1.03, 0.89, 'white')
   robot(k, 5.63, 0.89, -6.22, 1, 0.98)

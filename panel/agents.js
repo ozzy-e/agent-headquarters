@@ -1,5 +1,6 @@
 import { cleanTitle } from './title.js'
 import { createRosterReader } from './roster-snapshot.js'
+import { isAgentState } from './team.js'
 
 // Live roster of every agent on this Orca host and the Orca servers it is paired with, normalized
 // for the office.
@@ -112,7 +113,7 @@ export function watchAgents(onChange) {
     orca.on('agent.status.changed', (event) => {
       if (stopped) return
       const row = matchingLocalRow(byKey.values(), event)
-      if (!row || row.stale) return refresh()
+      if (!row || row.stale || !isAgentState(event.state)) return refresh()
       const receivedAt = timestamp(event.receivedAt)
       const statusAt = timestamp(event.mainAgent?.stateStartedAt) ?? receivedAt
       const previousEvent = lastEvents.get(row.key)

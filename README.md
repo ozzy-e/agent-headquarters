@@ -1,12 +1,7 @@
 # Agent Headquarters
 
-**Your agents have an office. You're the CEO.**
-
-Agent Headquarters gives your Orca agents human-shaped avatars and brings them together
-in a living 3D workplace. See who's at their desk, who's waiting for your input, and who's
-taking a break. Pick an office, check in on your team, and get back to building.
-
-No meetings required.
+Watch your Orca agents work in a 3D office. When someone waves, click **need you**.
+When two of them finish, they might start a game of ping-pong.
 
 ![Agent Headquarters showing example agents in the New York office](docs/images/office.png)
 
@@ -36,7 +31,11 @@ Screenshots use example agent data.
 
 ## Install
 
-From GitHub:
+On your **desktop**, open the [Orca listing](https://orca.dev/plugins/ozzy-e/agent-headquarters)
+and select **Open in Orca**. This is also where to install if your agents run on a paired server.
+Review [why Orca asks for full access](#access-and-privacy) before approving.
+
+Or install from GitHub:
 
 ```sh
 orca plugin install ozzy-e/agent-headquarters
@@ -67,68 +66,40 @@ server's agents for you (see [Access and privacy](#access-and-privacy)).
 
 ## Using the office
 
-- Choose from twelve US tech hub offices in **Settings**. Desks stay assigned when you switch.
-  Executive offices, meeting tables, and lounges use furnishings and layouts suited to each hub.
-- Working agents sit at their desks; agents needing attention are marked in amber or red, with a
-  glyph as well as a colour. Their name tag hops when they start waiting. Press **need you** in the
-  bar to see the attention queue, oldest first. Select any waiting or blocked agent for details,
-  or use **Open in Orca** on a local row to jump directly to it. In the office, **Camera tour**
-  glides to the next agent in the queue on each press. Finished agents can stay at their desks,
-  relax, or mingle, depending on your settings.
-- The CEO wears a business suit and works at a dedicated desk in the former rear workshop bay.
-  Select the CEO or the executive desk for details.
-  In **Settings → CEO avatar**, choose **Man** or **Woman**. The choice is shared across hubs.
-- Selecting a person or desk brings the camera to them; **Back to floor** or Escape returns to the
-  whole office. Drag the floor to pan, scroll to zoom, and double-click to reset. Hovering shows
-  a compact card with the task, project, branch and wait time.
-- Select a person, desk, or roster entry to see details; in the roster, arrow keys, Home and End
-  move between agents. Press Escape or use × to close them.
-- Use **Office / Roster** to switch between the 3D floor and a full-panel, scrollable roster.
-  Headquarters remembers your view, and a panel opened in Roster does not load the 3D scene.
-  The **Agents** tab opens the same list temporarily in Office. Search by name or task, filter by
-  state, and choose a workspace to show one wing. With more than twelve agents, those without a
-  desk hot-desk in the lounge and café while seats last; the roster lists everyone either way. Desk signals and tags
-  carry the same state glyphs as the roster.
-- A short activity line shows recent joins and state changes.
-- When an agent starts needing you, a desktop notification names its task and workspace (switch it
-  off in **Settings → Desktop notifications**). **Open in Orca** in the details card jumps to the
-  agent's terminal; agents on paired servers live in another Orca, so they have no button.
-- Each agent kind has its own colour, shared by its name tag, its desk accent and its person's
-  clothes, so Claude Code, Codex and the rest are told apart at a glance.
-- Agents react to what happens: a finished task brings a cheer, an agent that needs you
-  waves from its desk, and a blocked one throws both arms up now and then.
-- Finished agents who pair up at the ping-pong table or table football play rallies with a ball
-  between them, and the winner cheers.
-- **Settings** controls tags, breaks, camera, skyline, local time of day, lighting, weather,
-  Christmas tree, the activity ticker, workspace grouping and battery saver. Each hub has its own
-  colour grade: **Local time of day** follows the city's dawn, golden hour and dusk; **Lighting**
-  adds fixed golden, overcast and night looks. **Weather** puts rain, snow or bright sun on the
-  hub's windows.
-- Name tags can show the agent, task, or project, and can be limited to active agents (working or
-  waiting) or hidden. A per-project stripe and state glyph keep them readable without relying on
-  colour alone.
-- People glance at their screens, the door and each other; clothing, posture and hangout
-  conversations vary by agent.
+- **Office** shows live agents. Click a person or desk to see the task. Drag to pan, scroll
+  to zoom, double-click to reset. **Back to floor** or Escape closes the details.
+- **Roster** lists everyone, even when the twelve desks and lounge fill up. It works without
+  3D. HQ remembers your view and skips loading the scene when you start in Roster.
+- **All** or a **status count** opens that list right on the floor, or filters it in Roster.
+  Search by task, agent or host, or choose a workspace. Use the arrow keys, Home and End to
+  move between rows. Select a row for details or **Open in Orca** to visit a local agent.
+- **Need you** shows waiting and blocked agents, oldest first. **Camera tour** visits them in
+  that order. For paired servers, the time is the last update, not a measured wait.
+- **Not live** means a source couldn't be reached. Its last known agents stay under **All**
+  but don't occupy desks, count toward live totals or enter the tour. A successful empty
+  response clears them.
+- **Settings** lets you choose a hub, your CEO avatar, name tags, breaks, camera, light,
+  weather, skyline, Christmas tree, activity ticker, local notifications and battery saver.
 
-The scene is a visual representation of agent state, not evidence that an agent is actually
-performing the depicted activity.
+The office illustrates agent status. The gestures and games aren't records of actual activity.
 
 ## Access and privacy
 
-Agent Headquarters runs a trusted worker and requests `workspace:read`, `agent:read`,
-`workspace:write`, `notifications:show` and `storage:own`. It lists workspaces and their agents to
-build the roster, including agent tasks and workspace names. The worker shows a desktop
-notification when an agent starts needing you and brings a workspace or terminal to the front when
-you press **Open in Orca** (`workspace:write`). Your **Open Agent Headquarters** command or shortcut
-uses the local Orca CLI to find this copy of the plugin and select its office panel. The worker never
-sends commands to terminals. `storage:own` keeps the notification switch. If the all-workspace
-snapshot is unavailable, the panel falls back to the focused workspace.
+Orca labels this plugin **Full access** because its background worker runs with your user
+account's permissions. It can read files, access the network and run programs. The five
+listed permissions describe what HQ asks Orca to do, not a sandbox around that code.
+
+HQ reads workspaces and agent status (`workspace:read`, `agent:read`). It can show a local
+task and workspace in a desktop notification (`notifications:show`); turn this off in
+**Settings → View** (`storage:own`). **Open in Orca** focuses a terminal or workspace
+(`workspace:write`), never types in it. **Open Agent Headquarters** uses the local Orca
+command to find and display this plugin's panel. If the full roster is unavailable, HQ
+tries the focused workspace.
 
 Agents on Orca servers your desktop is paired with (`orca environment list`) don't reach plugins
 through Orca's plugin API, so the worker also runs the `orca` command that ships with Orca:
 `orca environment list --json`, then `orca agent list --json --environment <server>` for each
-server, about every 10 seconds while the panel is open. Both are read-only. Those agents show
-up next to local ones; their "for N min" counts from their last update.
+server, about every 10 seconds while the panel is visible. Both are read-only.
 
 Settings are stored in the panel's local storage when available; otherwise they last only
 for the current session. Inspect the source and Orca's approval prompt before installing.

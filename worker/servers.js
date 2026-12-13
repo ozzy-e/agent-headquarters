@@ -87,7 +87,7 @@ function toOfficeAgent(server, agent) {
     title: agent.title ?? null,
     agent: agent.agent,
     state: agent.state,
-    stateStartedAt: agent.updatedAt ?? Date.now(),
+    stateStartedAt: agent.updatedAt ?? null,
     task: null,
     workspaceId: `${server}:${agent.worktreeId ?? agent.workspace}`,
     workspaceName: agent.workspace ?? '',

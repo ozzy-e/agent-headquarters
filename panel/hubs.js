@@ -46,6 +46,7 @@ export const HUBS = [
   ['silicon-slopes', 'Silicon Slopes', 'Utah', 'SaaS, business software and startups', 'America/Denver', [-9.05, -2.8]],
 ].map(([id, shortName, region, knownFor, timeZone, tree]) => ({
   id, shortName, region, knownFor, timeZone, tree,
+  weather: WEATHER[id] ?? 'clear',
   grade: GRADES[id] ?? GRADES[DEFAULT_HUB],
   skyline: `./assets/cities/${id}.svg`,
   // New York's floor is built and lit in Blender (office/room.gltf); the others are built live.

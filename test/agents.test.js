@@ -24,7 +24,7 @@ function watcher(t) {
     plugin: {
       request(name) {
         assert.equal(name, 'office.snapshot')
-        return new Promise((resolve) => reads.push(resolve))
+        return new Promise((resolve) => { reads.push(resolve) })
       },
     },
   }
@@ -184,6 +184,17 @@ test('watchAgents matches local terminal or session IDs but only refreshes unkno
   assert.equal(watch.reads.length, 2)
   await watch.answer(1, [...rows, agent('unknown')], ['Laptop'])
   assert.equal(watch.rows().at(-1).state, 'working')
+})
+
+test('an unknown status keeps the last valid state until the next read', async (t) => {
+  const watch = watcher(t)
+  watch.tick()
+  await watch.answer(0, [agent('t1')])
+  watch.status(status('t1', 'unknown', 200))
+  assert.equal(watch.rows()[0].state, 'working')
+  watch.tick()
+  await watch.answer(1, [agent('t1', { state: 'done', stateStartedAt: 300 })])
+  assert.equal(watch.rows()[0].state, 'done')
 })
 
 test('watchAgents debounces bursts and queues at most one follow-up while a snapshot is pending', async (t) => {

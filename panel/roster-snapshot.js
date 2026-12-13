@@ -1,4 +1,5 @@
 import { cleanTitle } from './title.js'
+import { isAgentState } from './team.js'
 
 /** @typedef {{ kind: 'workspace' | 'server' | 'workspace-discovery' | 'server-discovery' | 'snapshot' | 'focused', id: string, label: string, stale: boolean, updatedAt?: number }} RosterSource */
 /** @typedef {ReturnType<typeof normalize>} RosterAgent */
@@ -143,6 +144,7 @@ function keyed(agents) {
 }
 
 function normalize(agent, key) {
+  if (!isAgentState(agent.state)) throw new Error('unknown agent state')
   const kind = agent.agent ?? 'agent'
   const label = AGENT_NAMES[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1)
   const statusAt = Number.isFinite(agent.stateStartedAt) ? agent.stateStartedAt : null
