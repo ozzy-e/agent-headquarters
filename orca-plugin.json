@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-headquarters",
   "name": "Agent Headquarters",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Watch your Orca agents work in a 3D office. They type, wave for help and play ping-pong on breaks. See who needs you across your desktop and paired servers, then jump to a local agent’s terminal.",
   "author": { "name": "ozzy-e", "url": "https://github.com/ozzy-e" },
   "repository": "https://github.com/ozzy-e/agent-headquarters",
