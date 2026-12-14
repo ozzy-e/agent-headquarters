@@ -4,6 +4,12 @@ Agent Headquarters brings Orca agents into one roster so you can see who needs y
 
 ## Language
 
+**Local agent**:
+An agent in a workspace on this Orca desktop rather than on a paired server.
+
+**Agent identity**:
+A **Local agent** keeps its identity while its session or terminal uniquely identifies it without contradicting what HQ already knows, even when **Not live**. A different session in the same terminal or a return after confirmed departure is a new agent.
+
 **Status**:
 What Orca last reported about an agent’s work: Working, **Waiting**, **Blocked**, or Done.
 _Avoid_: Liveness
