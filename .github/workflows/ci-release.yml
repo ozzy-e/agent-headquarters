@@ -61,6 +61,7 @@ jobs:
           ref: main
           fetch-depth: 0
       - name: Compute next version, commit manifest, and push tag
+        id: publish
         shell: bash
         run: |
           set -euo pipefail
@@ -108,3 +109,23 @@ jobs:
           # Atomic: if main moved since checkout, the push fails and the newer run publishes instead.
           git push --atomic origin "HEAD:refs/heads/main" "refs/tags/$tag"
           echo "Published $tag at $(git rev-parse --short HEAD)."
+          {
+            echo "tag=$tag"
+            echo "previous=v$latest"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+      - name: Create GitHub release with notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.publish.outputs.tag }}
+          PREVIOUS: ${{ steps.publish.outputs.previous }}
+          VERSION: ${{ steps.publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Notes list merged PRs and commits since the previous release tag.
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "Agent Headquarters $VERSION" \
+            --generate-notes \
+            --notes-start-tag "$PREVIOUS"
