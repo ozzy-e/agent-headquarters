@@ -147,14 +147,147 @@ test('watchAgents keeps an in-flight event when the snapshot adds a terminal ID 
   const watch = watcher(t)
   watch.tick()
   await watch.answer(0, [agent(null, { sessionId: 's1' })])
+  const selected = watch.rows()[0].key
   watch.refresh()
   watch.tick()
   watch.status(status(undefined, 'waiting', 200, { sessionId: 's1' }))
   await watch.answer(1, [agent('t1', { sessionId: 's1' })])
   assert.deepEqual(watch.rows().map((row) => [row.terminalId, row.state, row.since]), [['t1', 'waiting', 200]])
 
+  assert.equal(watch.rows()[0].key, selected)
   watch.status(status('t1', 'blocked', 200, { receivedAt: 225 }))
   assert.equal(watch.rows()[0].state, 'waiting')
+})
+
+test('a different session in the same terminal starts fresh, even after a missing session ID', async (t) => {
+  const watch = watcher(t)
+  watch.tick()
+  await watch.answer(0, [agent('t1', { sessionId: 's1' })])
+  const first = watch.rows()[0].key
+  watch.status(status('t1', 'waiting', 300))
+  watch.refresh()
+  watch.tick()
+  await watch.answer(1, [agent('t1')])
+  assert.equal(watch.rows()[0].key, first)
+  assert.equal(watch.rows()[0].state, 'waiting')
+  watch.refresh()
+  watch.tick()
+  await watch.answer(2, [agent('t1', { sessionId: 's2' })])
+  assert.notEqual(watch.rows()[0].key, first)
+  assert.equal(watch.rows()[0].state, 'working')
+})
+
+test('a replacement session event prevents a terminal-only update from inheriting the old identity', async (t) => {
+  const watch = watcher(t)
+  watch.tick()
+  await watch.answer(0, [agent('t1', { sessionId: 's1', state: 'waiting' })])
+  const originalKey = watch.rows()[0].key
+  watch.refresh()
+  watch.tick()
+  await watch.answer(1, [agent(null, { sessionId: 's1', state: 'waiting' })])
+
+  watch.status(status('t1', 'working', 200, { sessionId: 's2' }))
+  watch.status(status('t1', 'done', 300))
+  assert.equal(watch.rows()[0].state, 'waiting')
+  watch.tick()
+  await watch.answer(2, [agent('t1', { stateStartedAt: 200 })])
+  assert.notEqual(watch.rows()[0].key, originalKey)
+  assert.equal(watch.rows()[0].state, 'working')
+})
+
+test('an in-flight snapshot of the old session cannot undo a newer replacement event', async (t) => {
+  const watch = watcher(t)
+  const original = agent('t1', { sessionId: 's1' })
+  watch.tick()
+  await watch.answer(0, [original])
+  const originalKey = watch.rows()[0].key
+  watch.refresh()
+  watch.tick()
+  watch.status(status('t1', 'blocked', 300, { sessionId: 's2' }))
+  await watch.answer(1, [original])
+  watch.tick()
+  await watch.answer(2, [agent('t1', { state: 'blocked', stateStartedAt: 300 })])
+  assert.notEqual(watch.rows()[0].key, originalKey)
+})
+
+test('a live event can link IDs without restoring an omitted terminal target', async (t) => {
+  const watch = watcher(t)
+  watch.tick()
+  await watch.answer(0, [agent(null, { sessionId: 's1' })])
+  const selected = watch.rows()[0].key
+  watch.status(status('t1', 'blocked', 300, { sessionId: 's1' }))
+  watch.refresh()
+  watch.tick()
+  await watch.answer(1, [agent('t1')])
+  assert.equal(watch.rows()[0].key, selected)
+  assert.equal(watch.rows()[0].state, 'blocked')
+  watch.refresh()
+  watch.tick()
+  await watch.answer(2, [agent(null, { sessionId: 's1' })])
+  assert.equal(watch.rows()[0].key, selected)
+  assert.equal(watch.rows()[0].terminalId, null)
+})
+
+test('a returning terminal triggers confirmation before becoming an Open in Orca target', async (t) => {
+  const watch = watcher(t)
+  watch.tick()
+  await watch.answer(0, [agent('t1', { sessionId: 's1' })])
+  const originalKey = watch.rows()[0].key
+  watch.refresh()
+  watch.tick()
+  await watch.answer(1, [agent(null, { sessionId: 's1' })])
+
+  watch.status(status('t1', 'blocked', 300))
+  assert.equal(watch.rows()[0].terminalId, null)
+  assert.equal(watch.rows()[0].state, 'blocked')
+  watch.tick()
+  await watch.answer(2, [agent('t1', { sessionId: 's1' })])
+  const [confirmed] = watch.rows()
+  assert.deepEqual([confirmed.key, confirmed.terminalId, confirmed.state], [originalKey, 't1', 'blocked'])
+})
+
+test('a shared session cannot transfer identity by order, but exact terminals survive reordering', async (t) => {
+  const watch = watcher(t)
+  const shared = (terminalId) => agent(terminalId, { sessionId: 'shared', title: 'Same task' })
+  watch.tick()
+  await watch.answer(0, [shared(null)])
+  const selected = watch.rows()[0].key
+  watch.status(status(null, 'blocked', 300, { sessionId: 'shared' }))
+  watch.refresh()
+  watch.tick()
+  await watch.answer(1, [shared('a'), shared('b')])
+  const [a, b] = watch.rows()
+  assert.equal(new Set([a.key, b.key, selected]).size, 3)
+  assert.deepEqual([a.state, b.state], ['working', 'working'])
+  watch.refresh()
+  watch.tick()
+  await watch.answer(2, [shared('b'), shared('a')])
+  assert.deepEqual(watch.rows().map((row) => row.key), [b.key, a.key])
+})
+
+test('a Not live agent keeps its identity until a confirmed departure', async (t) => {
+  const watch = watcher(t)
+  const local = agent('t1', { sessionId: 's1' })
+  watch.tick()
+  await watch.answer(0, [local])
+  const selected = watch.rows()[0].key
+  watch.status(status('t1', 'blocked', 300))
+  for (const [i, stale] of [true, false].entries()) {
+    watch.refresh()
+    watch.tick()
+    await watch.answer(i + 1, [{ ...local, stale }])
+    const [row] = watch.rows()
+    assert.deepEqual([row.key, row.stale, row.state], [selected, stale, 'blocked'])
+  }
+  watch.refresh()
+  watch.tick()
+  await watch.answer(3, [])
+  assert.deepEqual(watch.rows(), [])
+  watch.refresh()
+  watch.tick()
+  await watch.answer(4, [local])
+  assert.notEqual(watch.rows()[0].key, selected)
+  assert.equal(watch.rows()[0].state, 'working')
 })
 
 test('watchAgents matches local terminal or session IDs but only refreshes unknown and ambiguous identities', async (t) => {
