@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-tags-main
+  cancel-in-progress: false
+
 jobs:
   verify:
     name: Validate and test plugin
@@ -43,8 +47,9 @@ jobs:
           orca plugin test .
 
   tag:
-    name: Publish manifest version tag
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    name: Bump version and publish tag
+    # Every merge to main gets a new release tag. No manual version bump needed.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -52,30 +57,54 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Create missing version tag
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Compute next version, commit manifest, and push tag
         shell: bash
         run: |
-          version=$(jq -er '.version | select(type == "string")' orca-plugin.json)
-          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "Expected a stable release version (X.Y.Z); got $version" >&2
+          set -euo pipefail
+          git fetch --tags --force origin
+
+          # Highest existing release tag, e.g. 0.6.0
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -1)
+          if [[ -z "$latest" ]]; then
+            echo "No existing vX.Y.Z tag found to bump from." >&2
             exit 1
           fi
+
+          manifest=$(jq -er '.version | select(type == "string")' orca-plugin.json)
+          if [[ ! "$manifest" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a stable release version (X.Y.Z) in orca-plugin.json; got $manifest" >&2
+            exit 1
+          fi
+
+          # If someone bumped the manifest past the latest tag by hand (e.g. 0.7.0),
+          # honor that version. Otherwise increment the patch number.
+          higher=$(printf '%s\n%s\n' "$latest" "$manifest" | sort -V | tail -1)
+          if [[ "$manifest" != "$latest" && "$higher" == "$manifest" ]]; then
+            version="$manifest"
+          else
+            IFS=. read -r major minor patch <<< "$latest"
+            version="$major.$minor.$((patch + 1))"
+          fi
           tag="v$version"
-          refs=$(git ls-remote --refs origin refs/heads/main "refs/tags/$tag")
-          if awk -v ref="refs/tags/$tag" '$2 == ref {found = 1} END {exit !found}' <<< "$refs"; then
-            echo "$tag already exists; it will not be moved."
-            exit 0
+
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists; it will not be moved." >&2
+            exit 1
           fi
-          main_sha=$(awk '$2 == "refs/heads/main" {print $1}' <<< "$refs")
-          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
-            echo "main has advanced; its own CI run can publish the tag."
-            exit 0
+
+          if [[ "$manifest" != "$version" ]]; then
+            jq --arg v "$version" '.version = $v' orca-plugin.json > orca-plugin.json.tmp
+            mv orca-plugin.json.tmp orca-plugin.json
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add orca-plugin.json
+            git commit -m "Release Agent Headquarters $version [skip ci]"
           fi
-          if ! git push origin "$GITHUB_SHA:refs/tags/$tag"; then
-            # Another successful run may have just created the same tag.
-            published=$(git ls-remote --refs origin "refs/tags/$tag")
-            if [[ "$published" != "$GITHUB_SHA"$'\t'"refs/tags/$tag" ]]; then
-              exit 1
-            fi
-          fi
-          echo "Published $tag at $GITHUB_SHA."
+
+          git tag -a "$tag" -m "Agent Headquarters $version" HEAD
+          # Atomic: if main moved since checkout, the push fails and the newer run publishes instead.
+          git push --atomic origin "HEAD:refs/heads/main" "refs/tags/$tag"
+          echo "Published $tag at $(git rev-parse --short HEAD)."
