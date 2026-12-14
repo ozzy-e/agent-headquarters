@@ -96,18 +96,9 @@ jobs:
             exit 1
           fi
 
-          if [[ "$manifest" != "$version" ]]; then
-            jq --arg v "$version" '.version = $v' orca-plugin.json > orca-plugin.json.tmp
-            mv orca-plugin.json.tmp orca-plugin.json
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add orca-plugin.json
-            git commit -m "Release Agent Headquarters $version [skip ci]"
-          fi
-
+          # Tag only: main is protected from bot commits, so orca-plugin.json is not rewritten.
           git tag -a "$tag" -m "Agent Headquarters $version" HEAD
-          # Atomic: if main moved since checkout, the push fails and the newer run publishes instead.
-          git push --atomic origin "HEAD:refs/heads/main" "refs/tags/$tag"
+          git push origin "refs/tags/$tag"
           echo "Published $tag at $(git rev-parse --short HEAD)."
           {
             echo "tag=$tag"
