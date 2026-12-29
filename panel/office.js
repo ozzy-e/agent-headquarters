@@ -596,7 +596,7 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
       projects,
     }
   }
-  const setAgents = (next) => {
+  const setAgents = (next, switchingPreview = false) => {
     team = next
     const agents = team.live
     const previous = agentsByKey
@@ -621,6 +621,8 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
     // People are placed on the first sync and walk for every change after it.
     castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null, workspace: a.workspace, kind: a.kind }]))
     castRoster.set(CEO.key, CEO)
+    // Never animate departures across the boundary between real and sample agents.
+    if (switchingPreview) cast.clearAgents(CEO.key)
     cast.sync(castRoster.values(), !synced, team.offline)
     if (synced) for (const agent of agents) react(agent, previous.get(agent.key)?.state)
     synced = true

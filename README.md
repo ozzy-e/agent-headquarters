@@ -1,9 +1,21 @@
 # Agent Headquarters
 
-Watch your Orca agents work in a 3D office. When someone waves, click **need you**.
-When two of them finish, they might start a game of ping-pong.
+See which AI agents are waiting for you or blocked across Orca workspaces and paired servers.
+Select **Need you** to check the oldest request first, then **Open in Orca** to jump to a local terminal.
 
-![Agent Headquarters showing example agents in the New York office](docs/images/office.png)
+[<img src="docs/images/install.png" alt="Install in Orca" width="220" height="48">](https://orca.dev/plugins/ozzy-e/agent-headquarters)
+
+On desktop, choose **Open in Orca**, then review the permissions. Orca requires **Full access**
+because HQ runs a background worker with your account’s permissions. It reads agent status,
+queries paired servers through Orca and can focus a local terminal, but never types into it.
+[Review access and privacy](#access-and-privacy) · [Install from GitHub](#install)
+
+![Tour with example agents: open Need you, inspect an approval and a blocked task, then explore the demo office.](docs/images/tour.gif)
+
+**No agents running?** With a workspace open, run **Open Agent Headquarters** from the command
+palette. Choose **Explore demo** to try eight sample agents in Office or Roster. Select **Camera Tour**
+in Office to visit each agent waiting for help. Samples cannot open terminals or send notifications.
+Choose **Exit demo** to leave. HQ also exits automatically when an agent appears or the roster becomes incomplete.
 
 ## Take a tour
 
@@ -185,7 +197,7 @@ The
 [listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md)
 requires a free plugin, the publisher to be the repository owner, no tracking and no obfuscated
 code. Listing-ready images live in `docs/listing/` (the manifest's icon, cover and screenshots);
-`docs/images/` holds the README's 900×900 shots.
+`docs/images/` holds the README screenshots, install button and animated tour.
 
 To release, bump `version` in `orca-plugin.json` in a PR. The **Plugin CI and release tags**
 workflow validates and tests the plugin on PRs and on `main`. After the bump lands on `main`

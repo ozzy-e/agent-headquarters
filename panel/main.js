@@ -1,4 +1,5 @@
 import { watchAgents } from './agents.js'
+import { canPreview, demoAgents } from './demo.js'
 import { canOpenAgent, openAgentInOrca } from './agent-focus.js'
 import { elapsedState, groupAgents, needsYou, nextAttentionAgent } from './team.js'
 import { createOfficeLifecycle } from './office-lifecycle.js'
@@ -11,6 +12,7 @@ const TAGS_HINT = { all: 'Every agent on the floor.', active: 'Working and waiti
 
 const $ = (id) => document.getElementById(id)
 let team = groupAgents([])
+let demo = false
 let selected = null
 let office = null // only while the scene is available and Office is selected
 let officeFailure = null
@@ -82,7 +84,7 @@ const rosterList = $('roster-list')
 const rosterSummary = $('roster-summary-text')
 const rosterClear = $('roster-clear')
 const emptyRoster = Object.assign(document.createElement('div'), { className: 'empty' })
-const locationOf = (agent) => [agent.label, agent.workspace, agent.server || 'Local Orca'].filter(Boolean).join(' · ')
+const locationOf = (agent) => [agent.label, agent.workspace, demo ? 'Demo' : agent.server || 'Local Orca'].filter(Boolean).join(' · ')
 const stateOf = (agent) => {
   const state = STATE_TEXT[agent.state]
   if (agent.stale) return `Last seen: ${state}`
@@ -254,6 +256,11 @@ const renderDetail = () => {
 const render = () => {
   const full = fullRoster()
   const settingsOpen = tab === 'settings'
+  $('preview').hidden = !loaded || (!demo && !canPreview(team))
+  setText($('preview-message'), demo
+    ? `Demo · ${team.all.length} sample agents. ${office ? 'Try Camera Tour or select a desk.' : 'Select Need you to see who’s waiting or blocked.'}`
+    : 'Start an agent in Orca to see it here, or explore with sample agents.')
+  setText($('preview-toggle'), demo ? 'Exit demo' : 'Explore demo')
   roster.hidden = !loaded || settingsOpen || (!full && !tab)
   document.body.classList.toggle('roster-mode', full)
   $('mode-office').setAttribute('aria-pressed', String(mode === 'office'))
@@ -366,7 +373,7 @@ const noteActivity = (next) => {
   activity = activity.slice(0, TICKER_SIZE)
 }
 const renderTicker = () => {
-  ticker.hidden = !settings.ticker || !activity.length
+  ticker.hidden = demo || !settings.ticker || !activity.length
   if (ticker.hidden) return
   const live = new Set(activity.map((item) => item.id))
   for (const id of ticks.keys()) if (!live.has(id)) ticks.delete(id)
@@ -540,9 +547,7 @@ const renderSourceHealth = (sources) => {
 }
 
 // The office places everyone on its first sync, so it must not sync before the roster loads.
-watchAgents((agents, sources = []) => {
-  const next = groupAgents(agents, sources)
-  if (loaded) noteActivity(next)
+const showTeam = (next, sources, switching = false) => {
   team = next
   loaded = true
   renderSourceHealth(sources)
@@ -552,9 +557,37 @@ watchAgents((agents, sources = []) => {
     if (detail.contains(document.activeElement)) closeDetail()
     else choose(null)
   }
-  office?.setAgents(team)
+  office?.setAgents(team, switching)
   if (team.offline.some((a) => a.key === selected)) office?.select(null)
   render()
+}
+
+const switchPreview = (enabled, next, sources) => {
+  demo = enabled
+  clearFilters()
+  if (tab !== 'settings') tab = null
+  selected = returnTo = null
+  inspect.hidden = true
+  office?.select(null)
+  showTeam(next, sources, true)
+}
+
+$('preview-toggle').onclick = () => {
+  if (!loaded || (!demo && !canPreview(team))) return
+  switchPreview(!demo, groupAgents(demo ? [] : demoAgents()), [])
+}
+
+watchAgents((agents, sources = []) => {
+  const next = groupAgents(agents, sources)
+  if (demo) {
+    if (canPreview(next)) return
+    const hadFocus = document.querySelector('header').contains(document.activeElement)
+    switchPreview(false, next, sources)
+    if (hadFocus && document.activeElement === document.body) $('tab-attention').focus()
+    return
+  }
+  if (loaded) noteActivity(next)
+  showTeam(next, sources)
 })
 
 const status = $('office-status')

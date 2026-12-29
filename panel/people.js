@@ -748,6 +748,13 @@ export function createCast(scene, kit, floor) {
     setBreaks(style) {
       breaks = BREAKS[style] === undefined ? BREAKS.relax : BREAKS[style]
     },
+    clearAgents(keepKey) {
+      for (const person of people.values()) {
+        if (person.key === keepKey) continue
+        if (person.place?.kind === 'desk') person.place.desk.chair('tucked')
+        remove(person)
+      }
+    },
     sync(agents, firstSync, offline = []) {
       // A lost connection is not a departure. Stop showing the last action immediately.
       for (const { key } of offline) {

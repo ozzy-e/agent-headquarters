@@ -2,9 +2,9 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "agent-headquarters",
-  "name": "Agent Headquarters",
-  "version": "0.6.2",
-  "description": "Watch your Orca agents work in a 3D office. They type, wave for help and play ping-pong on breaks. See who needs you across your desktop and paired servers, then jump to a local agent’s terminal.",
+  "name": "Agent Headquarters — 3D Agent Monitor",
+  "version": "0.7.0",
+  "description": "Monitor AI agents across Orca workspaces and paired servers in a live 3D office. Spot blocked agents and pending approvals, then jump to a local terminal. Try eight sample agents or choose from 12 offices.",
   "author": { "name": "ozzy-e", "url": "https://github.com/ozzy-e" },
   "repository": "https://github.com/ozzy-e/agent-headquarters",
   "engines": {
@@ -14,23 +14,33 @@
   "icon": "docs/listing/icon.png",
   "cover": {
     "path": "docs/listing/cover.jpg",
-    "alt": "The New York office in Agent Headquarters: two agents working at their desks, one waiting for you and one on a break, with a Christmas tree."
+    "alt": "Your agents, one office. Eight example agents in New York: four working, two done and two needing attention."
   },
   "screenshots": [
     {
-      "path": "docs/listing/seattle.png",
-      "caption": "Seattle: one of twelve tech hub offices.",
-      "alt": "The Seattle office in Agent Headquarters, with example agents."
+      "path": "docs/listing/attention.jpg",
+      "caption": "See waiting and blocked agents together, oldest first.",
+      "alt": "Need you lists a checkout migration awaiting approval and a task blocked by missing sandbox credentials."
     },
     {
-      "path": "docs/listing/bay-area.png",
-      "caption": "Bay Area: working agents at their desks while finished ones take a break.",
-      "alt": "The Bay Area office in Agent Headquarters, with example agents."
+      "path": "docs/listing/roster.jpg",
+      "caption": "Search tasks and filter by workspace without loading 3D.",
+      "alt": "Roster lists eight example agents across Checkout, Storefront and Mobile, with status and elapsed time."
     },
     {
-      "path": "docs/listing/settings.png",
-      "caption": "Settings: camera, lighting, city skyline, weather, notifications and battery saver.",
-      "alt": "Agent Headquarters settings: camera, lighting, skyline, local time of day, weather, Christmas tree, activity ticker, desktop notifications and battery saver."
+      "path": "docs/listing/terminal.jpg",
+      "caption": "Inspect a desk and open a local agent in Orca.",
+      "alt": "Camera Tour zooms in on a blocked Codex agent. The task card shows the Open in Orca button."
+    },
+    {
+      "path": "docs/listing/offices.jpg",
+      "caption": "Choose from 12 offices and customize the view.",
+      "alt": "Four office layouts: Seattle, Bay Area, Austin and Los Angeles."
+    },
+    {
+      "path": "docs/listing/demo.jpg",
+      "caption": "Try the interactive demo with an empty roster.",
+      "alt": "A blue demo banner labels the eight sample agents and offers Exit demo."
     }
   ],
   "execution": "trusted-worker",
