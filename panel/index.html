@@ -701,6 +701,26 @@
       .roster-summary button[hidden] {
         display: none;
       }
+      #preview:not([hidden]) {
+        display: flex;
+        flex: none;
+        flex-wrap: wrap;
+        gap: 6px 12px;
+        align-items: center;
+        padding: 8px 12px;
+        background: #e8efff;
+        color: #203963;
+      }
+      #preview-message { flex: 1 1 190px; }
+      #preview button {
+        border: 0;
+        border-radius: 16px;
+        background: #204780;
+        color: white;
+        font: inherit;
+        padding: 7px 12px;
+        cursor: pointer;
+      }
       #source-health:not(:empty) {
         flex: none;
         max-height: 25vh;
@@ -1136,6 +1156,10 @@
         </details>
       </div>
       <div id="source-health" role="status"></div>
+      <div id="preview" hidden>
+        <span id="preview-message" role="status"></span>
+        <button type="button" id="preview-toggle"></button>
+      </div>
       <ol id="ticker" aria-label="Recent activity" hidden></ol>
       <div id="inspect" hidden></div>
       <section id="roster" aria-label="Live agent roster" hidden>

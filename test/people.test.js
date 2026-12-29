@@ -52,4 +52,9 @@ test('idle agents keep opposite sides of the ping-pong table when changing floor
   cast.sync(agents, true)
   assert.deepEqual(positions(), [10, 13.6])
   assert.equal(cast.games().length, 1)
+
+  // Leaving the demo should release both players before the real team arrives.
+  cast.clearAgents('you')
+  assert.deepEqual(positions(), [])
+  assert.equal(cast.games().length, 0)
 })
