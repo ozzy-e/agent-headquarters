@@ -13,7 +13,9 @@
         }
       }
     </script>
+    <title>Agent Headquarters</title>
     <link rel="stylesheet" href="./roster.css" />
+    <link rel="stylesheet" href="./daily.css" />
     <style>
       :root {
         --working: #6ea8ff;
@@ -459,7 +461,7 @@
       header .tabs:last-child {
         margin-left: auto;
       }
-      header:has(#roster:not([hidden]), #settings:not([hidden]), #detail.open) #ticker {
+      header:has(#roster:not([hidden]), #settings:not([hidden]), #today:not([hidden]), #detail.open) #ticker {
         display: none;
       }
       /* An agent that just started needing you hops a few times. `translate` composes with the
@@ -1133,9 +1135,11 @@
         <span id="office-location">New York</span>
         <div class="tabs" role="group" aria-label="Panel view">
           <button type="button" id="mode-office" aria-pressed="true">Office</button>
+          <button type="button" id="mode-mini" aria-pressed="false">Mini</button>
           <button type="button" id="mode-roster" aria-pressed="false">Roster</button>
         </div>
         <div class="tabs">
+          <button type="button" id="tab-today" aria-controls="today" aria-expanded="false">Today</button>
           <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
         </div>
       </div>
@@ -1160,6 +1164,26 @@
         <span id="preview-message" role="status"></span>
         <button type="button" id="preview-toggle"></button>
       </div>
+      <section id="today" aria-labelledby="today-title" hidden>
+        <div class="daily-heading">
+          <h2 id="today-title">Today</h2>
+          <span id="daily-live"></span>
+        </div>
+        <div id="daily-next">
+          <div id="daily-task"></div>
+          <button type="button" id="daily-open" class="open-orca">Open oldest waiting</button>
+        </div>
+        <h3 id="daily-label">Today’s totals</h3>
+        <dl id="daily-totals">
+          <div><dt>Working</dt><dd id="daily-working"></dd></div>
+          <div><dt>Waiting</dt><dd id="daily-waiting"></dd></div>
+          <div><dt>Blocked</dt><dd id="daily-blocked"></dd></div>
+          <div><dt>Changes to Done</dt><dd id="daily-done"></dd></div>
+        </dl>
+        <p id="daily-summary"></p>
+        <p id="daily-prior"></p>
+        <small id="daily-note"></small>
+      </section>
       <ol id="ticker" aria-label="Recent activity" hidden></ol>
       <div id="inspect" hidden></div>
       <section id="roster" aria-label="Live agent roster" hidden>
@@ -1258,6 +1282,11 @@
                 <label class="setting"><span>Christmas tree<small>A decorated tree with presents in every office.</small></span><input class="switch" type="checkbox" name="tree" /></label>
                 <label class="setting"><span>Activity ticker<small>Recent joins and state changes in the bar.</small></span><input class="switch" type="checkbox" name="ticker" /></label>
                 <label class="setting"><span>Desktop notifications<small>When a local agent needs you.</small></span><input class="switch" type="checkbox" name="notify" /></label>
+                <label class="setting"><span>Blocked only<small>Skip requests for input or approval.</small></span><input class="switch" type="checkbox" name="blockedOnly" /></label>
+                <label class="setting"><span>Quiet nights<small>Mute alerts from 10 pm to 8 am local time.</small></span><input class="switch" type="checkbox" name="quiet" /></label>
+                <label class="setting"><span>Private alerts<small>Hide task and workspace names.</small></span><input class="switch" type="checkbox" name="private" /></label>
+                <label class="setting"><span>Five-minute reminder<small>Remind once if the same local agent still needs you in the same state.</small></span><input class="switch" type="checkbox" name="remind" /></label>
+                <div id="alert-error" role="status"></div>
                 <label class="setting"><span>Battery saver<small>Half the frame rate and lighter shading.</small></span><input class="switch" type="checkbox" name="saver" /></label>
               </div>
             </section>

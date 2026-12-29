@@ -17,6 +17,26 @@ palette. Choose **Explore demo** to try eight sample agents in Office or Roster.
 in Office to visit each agent waiting for help. Samples cannot open terminals or send notifications.
 Choose **Exit demo** to leave. HQ also exits automatically when an agent appears or the roster becomes incomplete.
 
+## Check your team at a glance
+
+**Mini** puts a compact top-down office above **Today**. It uses battery saver and hides name tags
+without changing your Office preferences. In Office or Roster, select **Today** to see the same dashboard.
+
+<img src="docs/images/mini.png" width="300" alt="Mini view: a top-down office above an example approval request and daily agent totals." />
+
+- **Open oldest waiting** jumps to a Live local agent awaiting input. You can also bind **Open Oldest
+  Waiting Local Agent** in Orca’s keyboard shortcuts. The command checks local workspaces first and
+  opens HQ if it finds no waiting agent. It skips Blocked agents and paired servers.
+- **Today** estimates time per agent in Working, Waiting and Blocked and counts observed changes
+  to Done, not completed tasks. Two agents working for a minute count as two agent-minutes.
+  Time counts only between matching Live observations at most 90 seconds apart while the panel is
+  visible. Hidden periods, missing agents and demo samples are excluded. A short status can go uncounted.
+  The dashboard resets at local midnight and shows yesterday’s recap when available.
+- **Settings → View** lets you limit desktop notifications to Blocked agents, mute them from 10 pm
+  to 8 am local time, hide task and workspace names, or request one five-minute reminder. Reminders
+  require the worker to stay running and confirm the same terminal, status and start time in a fresh
+  workspace read. Unavailable agents never trigger a reminder.
+
 ## Take a tour
 
 Twelve tech hubs, twelve different offices. Switch locations whenever your team needs a
@@ -113,8 +133,10 @@ through Orca's plugin API, so the worker also runs the `orca` command that ships
 `orca environment list --json`, then `orca agent list --json --environment <server>` for each
 server, about every 10 seconds while the panel is visible. Both are read-only.
 
-Settings are stored in the panel's local storage when available; otherwise they last only
-for the current session. Inspect the source and Orca's approval prompt before installing.
+Notification preferences use Orca’s plugin storage. Other settings and the daily counters use
+panel local storage when available; otherwise they last only for the current session. The daily
+summary stores only dates, counts and durations for today and yesterday, not tasks, agent IDs or
+workspace names. These totals are not sent anywhere. Inspect the source and Orca's approval prompt before installing.
 
 The office targets 30 frames per second during movement and 15 while idle, and stops drawing
 while the panel is off screen. Battery saver halves those targets, disables ambient occlusion,
