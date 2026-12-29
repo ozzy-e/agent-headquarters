@@ -1,3 +1,4 @@
+import { createDaily, duration, recap } from './daily.js'
 import { watchAgents } from './agents.js'
 import { canPreview, demoAgents } from './demo.js'
 import { canOpenAgent, openAgentInOrca } from './agent-focus.js'
@@ -7,7 +8,7 @@ import { graphicsReport } from './graphics-report.js'
 import { DEFAULT_HUB, HUBS, hubById } from './hubs.js'
 import { createTag, tagText } from './tags.js'
 
-const STATE_TEXT = { working: 'Working', waiting: 'Needs you', blocked: 'Blocked', done: 'Done' }
+const STATE_TEXT = { working: 'Working', waiting: 'Waiting', blocked: 'Blocked', done: 'Done' }
 const TAGS_HINT = { all: 'Every agent on the floor.', active: 'Working and waiting agents only.', off: 'No name tags on the floor.' }
 
 const $ = (id) => document.getElementById(id)
@@ -17,7 +18,7 @@ let selected = null
 let office = null // only while the scene is available and Office is selected
 let officeFailure = null
 let mode = 'office'
-let tab = null // 'settings', a status filter, or no overlay
+let tab = null // 'settings', 'today', a status filter, or no overlay
 let returnTo = null
 let loaded = false
 let activity = []
@@ -27,7 +28,8 @@ let activityId = 0
 const SETTINGS_KEY = 'hq.settings'
 const MODE_KEY = 'hq.mode'
 try {
-  if (localStorage.getItem(MODE_KEY) === 'roster') mode = 'roster'
+  const savedMode = localStorage.getItem(MODE_KEY)
+  if (['roster', 'mini'].includes(savedMode)) mode = savedMode
 } catch {}
 const CHOICES = {
   tags: ['all', 'active', 'off'],
@@ -228,7 +230,7 @@ const openInOrca = async (key) => {
 openButton.onclick = () => openInOrca(selected)
 const renderDetail = () => {
   detailBack.hidden = !office
-  if (tab === 'settings' || (!fullRoster() && tab)) return detail.classList.remove('open')
+  if (tab === 'settings' || tab === 'today' || (!fullRoster() && tab)) return detail.classList.remove('open')
   if (selected === 'you') {
     const [where, status] = detail.querySelectorAll('.meta')
     setText(detail.querySelector('.title'), 'You')
@@ -253,6 +255,39 @@ const renderDetail = () => {
   openButton.hidden = !canOpen
 }
 
+const daily = createDaily({
+  getItem: (key) => localStorage.getItem(key),
+  setItem: (key, value) => localStorage.setItem(key, value),
+})
+const dashboard = $('today')
+const jump = $('daily-open')
+const oldestWaiting = () => team.needs.find((agent) => agent.state === 'waiting' && canOpenInOrca(agent))
+jump.onclick = () => {
+  const agent = oldestWaiting()
+  if (agent) void openInOrca(agent.key)
+}
+const renderDaily = () => {
+  if (dashboard.hidden) return
+  const { today, yesterday } = daily.read(Date.now())
+  const next = oldestWaiting()
+  setText($('daily-live'), `${demo ? 'Demo' : team.incomplete ? 'Incomplete roster' : 'Live'} · ${team.live.length} agent${team.live.length === 1 ? '' : 's'}`)
+  setText($('daily-label'), demo ? 'Today’s totals · real agents only' : 'Today’s totals')
+  const first = next ?? team.needs[0]
+  const message = first ? `${stateOf(first)} · ${first.title} · ${first.workspace || first.label}`
+    : team.incomplete ? 'No requests from connected sources.' : 'Nobody needs you right now.'
+  setText($('daily-task'), message)
+  if (!next && document.activeElement === jump) $('tab-attention').focus()
+  jump.hidden = !next
+  if (next) {
+    setOpenState(jump, next.key)
+    if (!opening.has(next.key) && failed !== next.key) setText(jump, 'Open oldest waiting')
+  }
+  for (const key of ['working', 'waiting', 'blocked']) setText($(`daily-${key}`), duration(today[key]))
+  setText($('daily-done'), String(today.done))
+  setText($('daily-summary'), today.requests === 1 ? '1 change to Waiting or Blocked today.' : `${today.requests} changes to Waiting or Blocked today.`)
+  setText($('daily-prior'), yesterday ? `Yesterday: ${recap(yesterday)}` : '')
+  setText($('daily-note'), 'Estimated from visible panel updates. Agent times add up. Demo activity is excluded.')
+}
 const render = () => {
   const full = fullRoster()
   const settingsOpen = tab === 'settings'
@@ -261,7 +296,16 @@ const render = () => {
     ? `Demo · ${team.all.length} sample agents. ${office ? 'Try Camera Tour or select a desk.' : 'Select Need you to see who’s waiting or blocked.'}`
     : 'Start an agent in Orca to see it here, or explore with sample agents.')
   setText($('preview-toggle'), demo ? 'Exit demo' : 'Explore demo')
-  roster.hidden = !loaded || settingsOpen || (!full && !tab)
+  const mini = mode === 'mini' && !full
+  document.body.classList.toggle('mini-mode', mini)
+  $('mode-mini').setAttribute('aria-pressed', String(mode === 'mini'))
+  $('tab-today').hidden = mini
+  $('tab-today').setAttribute('aria-expanded', String(tab === 'today'))
+  if (mini && dashboard.parentElement !== document.body) document.body.append(dashboard)
+  if (!mini && dashboard.parentElement === document.body) ticker.before(dashboard)
+  dashboard.hidden = !loaded || (mini ? Boolean(tab) : tab !== 'today')
+  renderDaily()
+  roster.hidden = !loaded || settingsOpen || tab === 'today' || (!full && !tab)
   document.body.classList.toggle('roster-mode', full)
   $('mode-office').setAttribute('aria-pressed', String(mode === 'office'))
   $('mode-roster').setAttribute('aria-pressed', String(mode === 'roster'))
@@ -291,7 +335,7 @@ const render = () => {
 const choose = (key, cinematic = false) => {
   returnTo = null
   selected = key
-  if (!fullRoster()) tab = null
+  if (!fullRoster() || tab === 'today') tab = null
   office?.select(team.offline.some((a) => a.key === key) ? null : key, cinematic)
   render()
 }
@@ -314,6 +358,10 @@ tour.onclick = () => {
   clearFilters()
   tab = null
   choose(next.key, true)
+}
+$('tab-today').onclick = () => {
+  tab = tab === 'today' ? null : 'today'
+  render()
 }
 $('tab-settings').onclick = () => {
   tab = tab === 'settings' ? null : 'settings'
@@ -478,8 +526,8 @@ const BREAKS_HINT = {
 }
 const applyOptions = () => {
   const { city, saver, tagLabel, breaks } = settings
-  $('backdrop').classList.toggle('skyline-off', !city)
-  document.body.classList.toggle('saver', saver)
+  $('backdrop').classList.toggle('skyline-off', !city || mode === 'mini')
+  document.body.classList.toggle('saver', saver || mode === 'mini')
   for (const { agent, tag } of PREVIEW) {
     const [main, sub] = tagText(agent, tagLabel)
     tag.set({ ...agent, main, sub })
@@ -487,7 +535,8 @@ const applyOptions = () => {
   $('breaks-hint').textContent = BREAKS_HINT[breaks]
   $('tags-hint').textContent = TAGS_HINT[settings.tags]
   renderTicker()
-  office?.setOptions({ ...settings, wing: wingPicker.value || null })
+  const compact = mode === 'mini' ? { camera: 'overhead', city: false, saver: true, tags: 'off' } : {}
+  office?.setOptions({ ...settings, ...compact, wing: wingPicker.value || null })
 }
 
 const { elements } = form
@@ -496,8 +545,29 @@ for (const key of SWITCHES) elements[key].checked = settings[key]
 applyOptions()
 // The worker sends the notifications, so its switch lives in the plugin's storage, where the
 // worker reads it; absent means on.
-elements.notify.checked = true
-orca.storage.get('notify').then((value) => (elements.notify.checked = value !== false)).catch(() => {})
+const alertKeys = ['blockedOnly', 'quiet', 'private', 'remind']
+const notificationFields = ['notify', ...alertKeys]
+const enableAlerts = () => {
+  elements.notify.disabled = false
+  for (const key of alertKeys) elements[key].disabled = !elements.notify.checked
+}
+for (const key of notificationFields) elements[key].disabled = true
+Promise.all([orca.storage.get('notify'), orca.storage.get('alerts')]).then(([enabled, alerts]) => {
+  elements.notify.checked = enabled !== false
+  for (const key of alertKeys) elements[key].checked = alerts?.[key] === true
+  enableAlerts()
+}).catch(() => setText($('alert-error'), 'Could not load notification settings. Reopen HQ to retry.'))
+const saveAlert = async (input) => {
+  for (const key of notificationFields) elements[key].disabled = true
+  try {
+    if (input.name === 'notify') await orca.storage.set('notify', input.checked)
+    else await orca.storage.set('alerts', Object.fromEntries(alertKeys.map((key) => [key, elements[key].checked])))
+    setText($('alert-error'), '')
+  } catch {
+    input.checked = !input.checked
+    setText($('alert-error'), 'Notification change not saved. Try again.')
+  } finally { enableAlerts() }
+}
 form.addEventListener('change', (event) => {
   if (event.target.name === 'hub') {
     settings.hub = event.target.value
@@ -505,7 +575,7 @@ form.addEventListener('change', (event) => {
     showHub()
     return void syncHub()
   }
-  if (event.target.name === 'notify') return void orca.storage.set('notify', elements.notify.checked).catch((error) => console.warn(`[hq] notification setting not saved (${error?.code ?? error})`))
+  if (notificationFields.includes(event.target.name)) return void saveAlert(event.target)
   for (const key of Object.keys(CHOICES)) settings[key] = elements[key].value
   for (const key of SWITCHES) settings[key] = elements[key].checked
   saveSettings()
@@ -515,10 +585,11 @@ form.addEventListener('change', (event) => {
 
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return
-  if (tab === 'settings') {
+  if (tab === 'settings' || tab === 'today') {
+    const opener = $(`tab-${tab}`)
     tab = null
     render()
-    $('tab-settings').focus()
+    opener.focus()
   } else if (selected) closeDetail()
   else if (tab) {
     const opener = activeFilter()
@@ -529,6 +600,7 @@ addEventListener('keydown', (e) => {
 })
 // Keep elapsed times current without replacing a focused queue control.
 setInterval(() => {
+  renderDaily()
   if (selected) renderDetail()
   if (!roster.hidden) {
     for (const agent of visibleAgents()) setText(rows.get(agent.key).status, stateOf(agent))
@@ -577,8 +649,10 @@ $('preview-toggle').onclick = () => {
   switchPreview(!demo, groupAgents(demo ? [] : demoAgents()), [])
 }
 
+document.addEventListener('visibilitychange', () => daily.pause())
 watchAgents((agents, sources = []) => {
   const next = groupAgents(agents, sources)
+  if (!document.hidden) daily.observe(next, Date.now())
   if (demo) {
     if (canPreview(next)) return
     const hadFocus = document.querySelector('header').contains(document.activeElement)
@@ -665,9 +739,11 @@ const setMode = (next) => {
     setOfficeStatus()
   }
   render()
-  if (mode === 'office') lifecycle.setVisible(true)
+  if (mode !== 'roster') lifecycle.setVisible(true)
+  applyOptions()
 }
 $('mode-office').onclick = () => setMode('office')
 $('mode-roster').onclick = () => setMode('roster')
+$('mode-mini').onclick = () => setMode('mini')
 render()
-lifecycle.setVisible(mode === 'office')
+lifecycle.setVisible(mode !== 'roster')

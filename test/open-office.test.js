@@ -36,6 +36,8 @@ function mockCli(plugins, { listError, openError } = {}) {
 test('office.openPanel registers the workspace command declared for the palette and shortcuts', () => {
   assert.deepEqual(manifest.contributes.commands, [{
     id: 'office.openPanel', title: 'Open Agent Headquarters', when: 'workspace',
+  }, {
+    id: 'office.openWaiting', title: 'Open Oldest Waiting Local Agent', when: 'workspace',
   }])
   const registered = new Map()
   activate({
@@ -43,7 +45,30 @@ test('office.openPanel registers the workspace command declared for the palette 
     panels: { handle() {} },
     events: { on() {} },
   })
-  assert.equal(typeof registered.get('office.openPanel'), 'function')
+  for (const { id } of manifest.contributes.commands) assert.equal(typeof registered.get(id), 'function')
+})
+
+test('openWaiting reads the current local roster and focuses the oldest waiting terminal', async () => {
+  const registered = new Map()
+  const calls = []
+  activate({
+    commands: { register: (id, handler) => registered.set(id, handler) },
+    panels: { handle() {} }, events: { on() {} },
+    host: {
+      has: () => true,
+      async call(method, input) {
+        if (method === 'workspace.list') return { workspaces: [{ id: 'a' }, { id: 'b' }] }
+        if (method === 'agents.list') return { agents: [
+          { terminalId: 'blocked', state: 'blocked', stateStartedAt: 1 },
+          { terminalId: input.workspaceId, state: 'waiting', stateStartedAt: input.workspaceId === 'b' ? 10 : 20 },
+        ] }
+        calls.push([method, input])
+        return { focused: true }
+      },
+    },
+  })
+  await registered.get('office.openWaiting')({}, {})
+  assert.deepEqual(calls, [['terminal.focus', { terminalId: 'b' }]])
 })
 
 test('openOffice selects the exact managed office tab instead of the first panel or another copy', async () => {

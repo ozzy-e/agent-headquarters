@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-headquarters",
   "name": "Agent Headquarters — 3D Agent Monitor",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Monitor AI agents across Orca workspaces and paired servers in a live 3D office. Spot blocked agents and pending approvals, then jump to a local terminal. Try eight sample agents or choose from 12 offices.",
   "author": { "name": "ozzy-e", "url": "https://github.com/ozzy-e" },
   "repository": "https://github.com/ozzy-e/agent-headquarters",
@@ -51,6 +51,11 @@
       {
         "id": "office.openPanel",
         "title": "Open Agent Headquarters",
+        "when": "workspace"
+      },
+      {
+        "id": "office.openWaiting",
+        "title": "Open Oldest Waiting Local Agent",
         "when": "workspace"
       }
     ],

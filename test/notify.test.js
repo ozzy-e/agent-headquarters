@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mockHost, mountWorker, hostError } from 'orca/testing'
 import * as worker from '../worker/main.js'
+import { createNotifier, quietNow, oldestWaiting } from '../worker/notify.js'
 
 const status = (paneKey, state, extra = {}) => ({
   workspaceId: 'w1', workspaceListId: 'w1', paneKey, terminalId: `t-${paneKey}`, title: '⠋ π - Fix login',
@@ -42,6 +43,58 @@ test('office.open shows the terminal, else the workspace, and says when there is
   assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'w1' }])
   assert.deepEqual(await office.request('office.open', {}), { opened: false })
   assert.deepEqual(office.refusals, [])
+})
+
+test('blocked-only alerts still report a waiting agent becoming blocked, without private data', async () => {
+  const { office, host } = await mount({ storage: { alerts: { blockedOnly: true, private: true } } })
+  await office.emit('agent.status.changed', status('p1', 'waiting'))
+  await office.emit('agent.status.changed', status('p1', 'blocked'))
+  const notices = host.callsOf('notifications.show')
+  assert.equal(notices.length, 1)
+  assert.equal(notices[0].title, 'An agent is blocked')
+  assert.equal(notices[0].body, undefined)
+  assert.equal(host.callsOf('workspace.list').length, 0)
+})
+
+test('quiet nights use local time, including 22:00 but not 08:00', () => {
+  const muted = (hour) => quietNow({ quiet: true }, new Date(2026, 3, 1, hour))
+  assert.deepEqual([21, 22, 0, 7, 8].map(muted), [false, true, true, true, false])
+})
+
+test('jump excludes stale, paired and blocked agents and prefers known start times', () => {
+  const base = { state: 'waiting', terminalId: 't', stateStartedAt: 1 }
+  const invalid = [{ ...base, stale: true }, { ...base, server: 'other' }, { ...base, state: 'blocked' }]
+  assert.equal(oldestWaiting(invalid), undefined)
+  const local = { ...base, stateStartedAt: 20 }
+  assert.equal(oldestWaiting([...invalid, { ...base, stateStartedAt: null }, local]), local)
+})
+
+test('one opt-in reminder requires a fresh matching local wait and current settings', async () => {
+  for (const outcome of ['same', 'resumed', 'changed', 'disabled', 'missing']) {
+    let fire
+    const alerts = { remind: true }
+    const notices = []
+    const host = { call: async (method, input) => {
+      if (method === 'storage.get') return { value: input.key === 'alerts' ? alerts : true }
+      if (method === 'workspace.list') return workspaces
+      if (method === 'notifications.show') return notices.push(input)
+      if (method === 'agents.list') return { agents: outcome === 'missing' ? [] : [{
+        terminalId: 't-p1', state: outcome === 'resumed' ? 'working' : 'waiting',
+        stateStartedAt: outcome === 'changed' ? 123456 : 99000,
+      }] }
+      assert.fail(method)
+    } }
+    const notify = createNotifier({ host }, () => 100000, (callback, delay) => {
+      assert.equal(delay, 300000)
+      fire = callback
+      return {}
+    })
+    await notify(status('p1', 'waiting'))
+    if (outcome === 'disabled') alerts.remind = false
+    await fire()
+    assert.equal(notices.length, outcome === 'same' ? 2 : 1, outcome)
+    if (outcome === 'same') assert.match(notices[1].title, /still waiting/)
+  }
 })
 
 test('a failing notification is logged, not thrown', async () => {

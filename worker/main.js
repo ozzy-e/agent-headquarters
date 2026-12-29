@@ -3,7 +3,7 @@
 // Orca servers this desktop is paired with are read through the `orca` command (servers.js).
 
 import { createServerReader } from './servers.js'
-import { createNotifier, openAgent } from './notify.js'
+import { createNotifier, oldestWaiting, openAgent } from './notify.js'
 import { createSourceRoster } from './source-roster.js'
 import { openOffice } from './open-office.js'
 
@@ -27,6 +27,14 @@ export default function activate(orca) {
   })
   orca.panels.handle('office.open', (input) => openAgent(orca, input ?? {}))
   orca.commands.register('office.openPanel', (_args, context) => openOffice(context.signal))
+  orca.commands.register('office.openWaiting', async (_args, context) => {
+    // Independent read: a command must not race the panel’s last-known roster cache.
+    const local = await createLocalReader(orca)(context.signal)
+    context.signal?.throwIfAborted()
+    const agent = oldestWaiting(local.agents)
+    if (agent) await openAgent(orca, agent)
+    else await openOffice(context.signal)
+  })
   const notify = createNotifier(orca)
   orca.events.on('agent.status.changed', (event) =>
     notify(event).catch((error) => orca.log(`notification: ${error?.code ?? error}`)),
