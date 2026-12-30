@@ -16,6 +16,7 @@
     <title>Agent Headquarters</title>
     <link rel="stylesheet" href="./roster.css" />
     <link rel="stylesheet" href="./daily.css" />
+    <link rel="stylesheet" href="./studio.css" />
     <style>
       :root {
         --working: #6ea8ff;
@@ -1139,6 +1140,7 @@
           <button type="button" id="mode-roster" aria-pressed="false">Roster</button>
         </div>
         <div class="tabs">
+          <button type="button" id="take-photo" title="Share my office" aria-haspopup="dialog" hidden>Photo</button>
           <button type="button" id="tab-today" aria-controls="today" aria-expanded="false">Today</button>
           <button type="button" id="tab-settings" aria-controls="settings" aria-expanded="false">Settings</button>
         </div>
@@ -1280,6 +1282,7 @@
                 <label class="setting"><span>Local time of day<small>Dusk and night follow the office's city.</small></span><input class="switch" type="checkbox" name="daylight" /></label>
                 <label class="setting"><span>Hub weather<small>Rain, snow or bright sun at the windows.</small></span><input class="switch" type="checkbox" name="weather" /></label>
                 <label class="setting"><span>Christmas tree<small>A decorated tree with presents in every office.</small></span><input class="switch" type="checkbox" name="tree" /></label>
+                <label class="setting"><span>Team milestones<small>Celebrate every five changes to Done today.</small></span><input class="switch" type="checkbox" name="celebrate" /></label>
                 <label class="setting"><span>Activity ticker<small>Recent joins and state changes in the bar.</small></span><input class="switch" type="checkbox" name="ticker" /></label>
                 <label class="setting"><span>Desktop notifications<small>When a local agent needs you.</small></span><input class="switch" type="checkbox" name="notify" /></label>
                 <label class="setting"><span>Blocked only<small>Skip requests for input or approval.</small></span><input class="switch" type="checkbox" name="blockedOnly" /></label>
@@ -1295,6 +1298,30 @@
       </form>
       <section id="detail" aria-live="polite"></section>
     </header>
+    <div id="milestone" role="status"></div>
+    <dialog id="photo" aria-labelledby="photo-title">
+      <form method="dialog">
+        <h2 id="photo-title">Share my office</h2>
+        <canvas width="1600" height="1200" aria-label="Preview of your office without name tags, desk screens or live board data"></canvas>
+        <label>Framing <select id="photo-angle"><option value="wide">Cinematic</option><option value="top">Overhead</option><option value="current">My camera</option></select></label>
+        <label><input type="checkbox" id="photo-stats" /> Include status counts</label>
+        <label><input type="checkbox" id="photo-brand" checked /> Agent Headquarters for Orca credit</label>
+        <small role="status"></small>
+        <div><button type="button" id="retake">Retake</button> <button type="button" id="copy-photo">Copy</button> <a id="save-photo" download="agent-headquarters.png">Save PNG</a> <button>Close</button></div>
+      </form>
+    </dialog>
+    <dialog id="customize" aria-labelledby="style-title">
+      <form method="dialog" id="style-form">
+        <h2 id="style-title">Customize agent</h2>
+        <label>Nickname <input name="nickname" maxlength="24" placeholder="Default name" /></label>
+        <label>Avatar <select name="model"><option value="">Automatic</option><option value="1">01 · Female</option><option value="2">02 · Male</option><option value="3">03 · Female</option><option value="4">04 · Male</option><option value="5">05 · Female</option><option value="6">06 · Male</option><option value="7">07 · Female</option><option value="8">08 · Male</option></select></label>
+        <label>Outfit & desk <select name="hue"><option value="">Automatic</option><option value="10">Coral</option><option value="45">Gold</option><option value="155">Mint</option><option value="210">Blue</option><option value="275">Violet</option><option value="330">Rose</option></select></label>
+        <label>Desk prop <select name="prop"><option value="">Automatic</option><option value="0">Mug</option><option value="1">Plant</option><option value="2">Photo</option></select></label>
+        <label>Personality <select name="personality"><option value="">Balanced</option><option value="calm">Calm</option><option value="lively">Lively</option></select></label>
+        <small>Personality changes movement and reactions, not agent behavior. <span id="style-storage"></span></small>
+        <div><button value="save">Save</button> <button type="reset">Reset</button> <button value="cancel">Cancel</button></div>
+      </form>
+    </dialog>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import { milestone, photoCaption, profile, profileId, savedProfiles, setupPhoto } from './studio.js'
 import { createDaily, duration, recap } from './daily.js'
 import { watchAgents } from './agents.js'
 import { canPreview, demoAgents } from './demo.js'
@@ -53,8 +54,9 @@ const settings = {
   tree: false,
   weather: true,
   ticker: true,
+  celebrate: false,
 }
-const SWITCHES = ['city', 'saver', 'daylight', 'tree', 'weather', 'ticker']
+const SWITCHES = ['city', 'saver', 'daylight', 'tree', 'weather', 'ticker', 'celebrate']
 const saveSettings = () => {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
@@ -193,7 +195,49 @@ const renderRoster = () => {
 }
 
 const detail = $('detail')
-detail.innerHTML = `<button type="button" class="close" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div><button type="button" class="open-orca" hidden>Open in Orca</button><button type="button" class="back">Back to floor</button>`
+detail.innerHTML = `<button type="button" class="close" title="Close agent details" aria-label="Close agent details">×</button><div class="title"></div><div class="meta"></div><div class="meta"><i aria-hidden="true"></i><span></span></div><button type="button" class="open-orca" hidden>Open in Orca</button><button type="button" class="back">Back to floor</button> <button type="button" id="customize-agent" aria-haspopup="dialog">Customize</button>`
+const profiles = new Map()
+try {
+  for (const [id, value] of JSON.parse(localStorage.getItem('hq.styles') || '[]')) {
+    if (typeof id === 'string') profiles.set(id, profile(value))
+  }
+} catch {}
+let rawTeam = team
+const styledTeam = () => {
+  if (!profiles.size) return rawTeam
+  // Preserve the live roster's original desk order (All is sorted by urgency).
+  const agents = [...rawTeam.live, ...rawTeam.offline].map((agent) => {
+    const style = profiles.get(profileId(agent, demo))
+    return style ? { ...agent, style, label: style.nickname || agent.label } : agent
+  })
+  return { ...groupAgents(agents), incomplete: rawTeam.incomplete }
+}
+const editor = $('customize')
+const styleForm = $('style-form')
+let editing
+$('customize-agent').onclick = () => {
+  const agent = team.live.find((a) => a.key === selected)
+  if (!agent) return
+  editing = profileId(agent, demo)
+  setText($('style-storage'), agent.server != null ? 'Paired agent · this panel session only.' : 'Stored locally when available.')
+  for (const [key, value] of Object.entries(agent.style ?? profile())) styleForm.elements[key].value = value
+  editor.showModal()
+}
+styleForm.onsubmit = (event) => {
+  if (event.submitter?.value !== 'save' || !editing) return
+  const value = profile(Object.fromEntries(new FormData(styleForm)))
+  profiles.delete(editing)
+  if (Object.values(value).some(Boolean)) profiles.set(editing, value)
+  while (profiles.size > 200) profiles.delete(profiles.keys().next().value)
+  try { localStorage.setItem('hq.styles', savedProfiles(profiles)) } catch {}
+  team = styledTeam()
+  office?.setAgents(team)
+  render()
+}
+setupPhoto((g, angle, stats) => {
+  office.photograph(g, angle)
+  return photoCaption(team, demo, stats)
+})
 const detailClose = detail.querySelector('.close')
 const detailBack = detail.querySelector('.back')
 const closeDetail = () => {
@@ -230,6 +274,8 @@ const openInOrca = async (key) => {
 openButton.onclick = () => openInOrca(selected)
 const renderDetail = () => {
   detailBack.hidden = !office
+  const live = team.live.find((agent) => agent.key === selected)
+  $('customize-agent').hidden = !live || !profileId(live, demo)
   if (tab === 'settings' || tab === 'today' || (!fullRoster() && tab)) return detail.classList.remove('open')
   if (selected === 'you') {
     const [where, status] = detail.querySelectorAll('.meta')
@@ -296,6 +342,7 @@ const render = () => {
     ? `Demo · ${team.all.length} sample agents. ${office ? 'Try Camera Tour or select a desk.' : 'Select Need you to see who’s waiting or blocked.'}`
     : 'Start an agent in Orca to see it here, or explore with sample agents.')
   setText($('preview-toggle'), demo ? 'Exit demo' : 'Explore demo')
+  $('take-photo').hidden = !office || !loaded || full
   const mini = mode === 'mini' && !full
   document.body.classList.toggle('mini-mode', mini)
   $('mode-mini').setAttribute('aria-pressed', String(mode === 'mini'))
@@ -584,7 +631,7 @@ form.addEventListener('change', (event) => {
 })
 
 addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return
   if (tab === 'settings' || tab === 'today') {
     const opener = $(`tab-${tab}`)
     tab = null
@@ -620,7 +667,10 @@ const renderSourceHealth = (sources) => {
 
 // The office places everyone on its first sync, so it must not sync before the roster loads.
 const showTeam = (next, sources, switching = false) => {
-  team = next
+  rawTeam = next
+  team = styledTeam()
+  if (editor.open && !team.live.some((a) => profileId(a, demo) === editing)) editor.close()
+  if (switching) $('photo').close()
   loaded = true
   renderSourceHealth(sources)
   renderWings()
@@ -650,9 +700,20 @@ $('preview-toggle').onclick = () => {
 }
 
 document.addEventListener('visibilitychange', () => daily.pause())
+let celebrationTimer
 watchAgents((agents, sources = []) => {
   const next = groupAgents(agents, sources)
-  if (!document.hidden) daily.observe(next, Date.now())
+  if (!document.hidden) {
+    const now = Date.now()
+    const before = { ...daily.read(now).today }
+    daily.observe(next, now)
+    const count = milestone(before, daily.read(now).today)
+    if (count && settings.celebrate && !demo) {
+      clearTimeout(celebrationTimer)
+      setText($('milestone'), `✦ Team milestone · ${count} changes to Done today`)
+      celebrationTimer = setTimeout(() => setText($('milestone'), ''), 4500)
+    }
+  }
   if (demo) {
     if (canPreview(next)) return
     const hadFocus = document.querySelector('header').contains(document.activeElement)

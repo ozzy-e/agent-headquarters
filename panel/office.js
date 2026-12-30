@@ -28,6 +28,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { withHiddenScreens } from './studio.js'
 import { loadCast, createCast } from './people.js'
 import { createTag, hueOf, tagText } from './tags.js'
 import { createTree } from './tree.js'
@@ -616,10 +617,10 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
     for (const desk of desks) {
       const agent = desk.agent ? agentsByKey.get(desk.agent) : null
       desk.show(agent?.state ?? 'empty', agent)
-      desk.personalize(desk.agent, agent?.kind)
+      desk.personalize(desk.agent, agent?.kind, agent?.style)
     }
     // People are placed on the first sync and walk for every change after it.
-    castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null, workspace: a.workspace, kind: a.kind }]))
+    castRoster = new Map(agents.map((a) => [a.key, { key: a.key, state: a.state, desk: seatOf.get(a.key) ?? null, workspace: a.workspace, kind: a.kind, style: a.style }]))
     castRoster.set(CEO.key, CEO)
     // Never animate departures across the boundary between real and sample agents.
     if (switchingPreview) cast.clearAgents(CEO.key)
@@ -906,6 +907,40 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
   return {
     setActive,
     setAgents,
+    photograph(g, angle) {
+      // Render only the scene, synchronously, so no roster update can race redaction.
+      const shot = camera.clone()
+      const { width, height } = g.canvas
+      if (angle !== 'current') {
+        shot.position.copy(angle === 'top' ? SLIM_VIEW : WIDE_VIEW).setLength(VIEW_DISTANCE)
+        shot.lookAt(0, 0, 0)
+        shot.updateMatrixWorld()
+        const bounds = new THREE.Box3(
+          new THREE.Vector3(layout.kitchen.x0 - 0.5, -0.5, back - 0.5),
+          new THREE.Vector3(right + 0.5, wallHeight, front + 0.5),
+        ).applyMatrix4(shot.matrixWorldInverse)
+        const size = bounds.getSize(new THREE.Vector3())
+        const center = bounds.getCenter(new THREE.Vector3())
+        shot.translateX(center.x)
+        shot.translateY(center.y - 0.65)
+        shot.top = Math.max(size.y, size.x * height / width) * 0.56
+      } else shot.top = Math.max(camera.top, camera.right * height / width)
+      shot.bottom = -shot.top
+      shot.right = shot.top * width / height
+      shot.left = -shot.right
+      shot.updateProjectionMatrix()
+      const ratio = renderer.getPixelRatio()
+      try {
+        withHiddenScreens(desks, activeInterior, () => {
+          renderer.setDrawingBufferSize(width, height, 1)
+          renderer.render(scene, shot)
+          g.drawImage(renderer.domElement, 0, 0)
+        })
+      } finally {
+        renderer.setDrawingBufferSize(framedWidth, framedHeight, ratio)
+        pipeline.render()
+      }
+    },
     deskOf: (key) => (seatOf.has(key) ? desks.indexOf(seatOf.get(key)) + 1 : null),
     setHub,
     select(key, cinematic = false) {
@@ -1460,8 +1495,9 @@ function buildDesk(scene, kit, desk, at) {
       const start = performance.now() + delay * 1000
       move = { from: { x: chair.position.x, z: chair.position.z, turn: chair.rotation.y - Math.PI / 2 }, to, start, end: start + duration * 1000 }
     },
-    personalize(key, kind = '') {
-      const id = key && `${key}|${kind}`
+    setScreenVisible(visible) { screenMaterial.visible = visible },
+    personalize(key, kind = '', style) {
+      const id = key && `${key}|${kind}|${style?.prop}|${style?.hue}`
       if (id === propKey) return
       propKey = id
       if (!key) {
@@ -1470,14 +1506,14 @@ function buildDesk(scene, kit, desk, at) {
       }
       const hash = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
       // The accent is the agent kind's colour, as on its name tag: Claude's desk reads as Claude's.
-      accent.color.setHSL(kind ? hueOf(kind) / 360 : (hash % 360) / 360, 0.44, 0.5)
-      const chosen = hash % variants.length
+      accent.color.setHSL((Number(style?.hue) || (kind ? hueOf(kind) : hash % 360)) / 360, 0.44, 0.5)
+      const chosen = style?.prop ? Number(style.prop) : hash % variants.length
       variants.forEach((variant, i) => (variant.visible = i === chosen))
       props.visible = true
     },
     show(state, agent = null) {
       look = LOOK[state] ?? LOOK.empty
-      const key = agent ? `${agent.key}|${agent.title}|${agent.state}` : ''
+      const key = agent ? `${agent.key}|${agent.label}|${agent.title}|${agent.state}` : ''
       if (key !== screenKey) {
         screenKey = key
         drawDeskScreen(screenCanvas, agent)
