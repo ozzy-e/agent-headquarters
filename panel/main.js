@@ -1,4 +1,5 @@
 import { milestone, photoCaption, profile, profileId, savedProfiles, setupPhoto } from './studio.js'
+import { setupWeekly } from './weekly.js'
 import { createDaily, duration, recap } from './daily.js'
 import { watchAgents } from './agents.js'
 import { canPreview, demoAgents } from './demo.js'
@@ -305,6 +306,7 @@ const daily = createDaily({
   getItem: (key) => localStorage.getItem(key),
   setItem: (key, value) => localStorage.setItem(key, value),
 })
+setupWeekly(daily)
 const dashboard = $('today')
 const jump = $('daily-open')
 const oldestWaiting = () => team.needs.find((agent) => agent.state === 'waiting' && canOpenInOrca(agent))
@@ -415,7 +417,7 @@ $('tab-settings').onclick = () => {
   render()
 }
 addEventListener('pointerdown', (event) => {
-  if (tab && !event.target.closest('header')) {
+  if (tab && !event.target.closest('header, dialog')) {
     tab = null
     render()
   }

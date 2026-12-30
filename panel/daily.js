@@ -1,25 +1,48 @@
-// Keep only two local calendar days of aggregate counters, never agent identifiers or tasks.
+// Use local calendar steps, not 24-hour offsets, across daylight-saving changes.
+// Keep the v0.9 date keys so upgrades retain Today and Yesterday.
+export function calendarDay(at, daysAgo) {
+  const date = new Date(at)
+  date.setHours(12, 0, 0, 0)
+  date.setDate(date.getDate() - daysAgo)
+  return date
+}
 const day = (at) => new Date(at).toDateString()
 const empty = (date) => ({ date, working: 0, waiting: 0, blocked: 0, done: 0, requests: 0 })
-const valid = (row, date) => row?.date === date && ['working', 'waiting', 'blocked', 'done', 'requests']
-  .every((field) => Number.isSafeInteger(row[field]) && row[field] >= 0)
+export const counters = ['working', 'waiting', 'blocked', 'done', 'requests']
+const valid = (row) => typeof row?.date === 'string' && counters.every((field) =>
+  Number.isSafeInteger(row[field]) && row[field] >= 0)
 
 export function createDaily(storage) {
   const key = 'hq.daily'
   let saved
-  try { saved = JSON.parse(storage.getItem(key)) } catch {}
+  const days = new Map()
+  try {
+    const data = JSON.parse(storage.getItem(key))
+    const history = Array.isArray(data?.history) ? data.history.slice(0, 26) : []
+    for (const row of [...history, data?.yesterday, data?.today]) {
+      if (!valid(row)) continue
+      const clean = empty(row.date)
+      for (const field of counters) clean[field] = row[field]
+      days.set(row.date, clean)
+    }
+  } catch {}
   let previous = null
   let lastAt = 0
   const read = (at) => {
     const date = day(at)
-    const prior = new Date(at)
-    prior.setDate(prior.getDate() - 1)
-    if (valid(saved?.today, date)) {
-      if (!valid(saved.yesterday, day(prior))) saved.yesterday = undefined
-      return saved
+    if (saved?.today.date === date) return saved
+    const today = days.get(date) ?? empty(date)
+    const yesterday = days.get(day(calendarDay(at, 1)))
+    const history = []
+    for (let i = 2; i < 28; i++) {
+      const row = days.get(day(calendarDay(at, i)))
+      if (row && counters.some((field) => row[field] > 0)) history.push(row)
     }
-    const yesterday = [saved?.today, saved?.yesterday].find((row) => valid(row, day(prior)))
-    saved = { today: empty(date), yesterday }
+    days.clear()
+    for (const row of [today, yesterday, ...history]) if (row) days.set(row.date, row)
+    saved = { today, yesterday, history }
+    // Prune expired counters even if the panel reopens in Demo without live updates.
+    try { storage.setItem(key, JSON.stringify(saved)) } catch {}
     return saved
   }
   return {

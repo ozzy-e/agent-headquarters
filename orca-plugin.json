@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "agent-headquarters",
   "name": "Agent Headquarters — 3D Agent Monitor",
-  "version": "0.9.0",
-  "description": "Monitor AI agents across Orca workspaces and paired servers in a live 3D office. Spot blocked agents and pending approvals, then jump to a local terminal. Customize your team, explore 12 offices and share a photo without names or tasks.",
+  "version": "1.0.0",
+  "description": "Monitor AI agents across Orca workspaces and paired servers in a live 3D office. Spot blocked agents and pending approvals, then jump to a local terminal. Customize 12 offices, share private-by-default photos and review four weeks of local activity.",
   "author": { "name": "ozzy-e", "url": "https://github.com/ozzy-e" },
   "repository": "https://github.com/ozzy-e/agent-headquarters",
   "engines": {
