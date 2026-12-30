@@ -58,6 +58,22 @@ without changing your Office preferences. In Office or Roster, select **Today** 
   require the worker to stay running and confirm the same terminal, status and start time in a fresh
   workspace read. Unavailable agents never trigger a reminder.
 
+### Your weekly recap
+
+Open **Today → Weekly recap** (also in Mini) for the last seven days including today. Choose one
+of three earlier seven-day periods to review up to four weeks. The report is a snapshot taken when
+you open it. A dash means HQ recorded no activity, not that your agents were idle.
+
+<img src="docs/images/weekly.png" width="300" alt="Example weekly recap showing six active days, status totals and a daily breakdown." />
+
+One active day means HQ measured time or a status change in the daily counters. Each period has
+four levels at 1, 3, 5 and 7 active days. Levels are cosmetic; they never change agent behavior.
+
+**Copy recap** copies the date range, level, aggregate totals and an explanation of the estimates,
+without names, tasks or workspace details. If clipboard access is unavailable, copy the selected
+text manually. The recap follows your browser language where supported, with a saved choice of
+English, Spanish, French, German, Portuguese or Japanese. The rest of HQ remains in English.
+
 ## Take a tour
 
 Twelve tech hubs, twelve different offices. Switch locations whenever your team needs a
@@ -156,7 +172,7 @@ server, about every 10 seconds while the panel is visible. Both are read-only.
 
 Notification preferences use Orca’s plugin storage. Other settings and the daily counters use
 panel local storage when available; otherwise they last only for the current session. The daily
-summary stores only dates, counts and durations for today and yesterday, not tasks, agent IDs or
+summary keeps only dates, counts and durations for up to 28 local calendar days, not tasks, agent IDs or
 workspace names. These totals are not sent anywhere.
 
 Separately, customizing a local agent stores its terminal or session ID, chosen nickname and visual

@@ -1175,7 +1175,10 @@
           <div id="daily-task"></div>
           <button type="button" id="daily-open" class="open-orca">Open oldest waiting</button>
         </div>
-        <h3 id="daily-label">Today’s totals</h3>
+        <div class="daily-heading">
+          <h3 id="daily-label">Today’s totals</h3>
+          <button type="button" id="week-open" aria-haspopup="dialog">Weekly recap →</button>
+        </div>
         <dl id="daily-totals">
           <div><dt>Working</dt><dd id="daily-working"></dd></div>
           <div><dt>Waiting</dt><dd id="daily-waiting"></dd></div>
@@ -1299,6 +1302,35 @@
       <section id="detail" aria-live="polite"></section>
     </header>
     <div id="milestone" role="status"></div>
+    <dialog id="weekly" aria-labelledby="week-title">
+      <form method="dialog">
+        <h2 id="week-title">Weekly recap</h2>
+        <div class="week-controls">
+          <select id="week-period"><option></option><option></option><option></option><option></option></select>
+          <select id="week-language">
+            <option value="en" lang="en">English</option><option value="es" lang="es">Español</option>
+            <option value="fr" lang="fr">Français</option><option value="de" lang="de">Deutsch</option>
+            <option value="pt" lang="pt">Português</option><option value="ja" lang="ja">日本語</option>
+          </select>
+        </div>
+        <section>
+          <strong id="week-progress"></strong>
+          <progress id="week-meter" max="7"></progress>
+          <small id="week-goal"></small>
+        </section>
+        <dl id="week-totals"></dl>
+        <div class="week-scroll" tabindex="0" role="region" aria-labelledby="week-title">
+          <table id="week-table" aria-labelledby="week-title">
+            <thead><tr><th scope="col"></th><th scope="col"></th><th scope="col"></th><th scope="col"></th><th scope="col"></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <small id="week-note"></small>
+        <div><button type="button" id="week-copy"></button><button id="week-close"></button></div>
+        <small role="status" id="week-status"></small>
+        <textarea id="week-manual" aria-labelledby="week-title" readonly hidden rows="7"></textarea>
+      </form>
+    </dialog>
     <dialog id="photo" aria-labelledby="photo-title">
       <form method="dialog">
         <h2 id="photo-title">Share my office</h2>
