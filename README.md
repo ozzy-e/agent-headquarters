@@ -17,6 +17,27 @@ palette. Choose **Explore demo** to try eight sample agents in Office or Roster.
 in Office to visit each agent waiting for help. Samples cannot open terminals or send notifications.
 Choose **Exit demo** to leave. HQ also exits automatically when an agent appears or the roster becomes incomplete.
 
+## Share your office
+
+Select **Photo** in Office or Mini. Choose **Cinematic**, **Overhead** or **My camera**, then
+**Copy** (where supported) or **Save PNG**. The preview is the 1600 × 1200 image you’ll share.
+Use **Retake** to catch a different moment. Nothing is uploaded.
+
+Photos omit the panel UI, name tags, desk screens and live wall boards. Status counts are off by
+default; the credit is optional. Demo and incomplete rosters stay labeled. Avatars, desk props and
+status lights are still visible, so check the preview before sharing.
+
+<img src="docs/images/photo.png" width="348" alt="Bay Area demo office in Photo mode with optional status counts." />
+<img src="docs/images/customize.png" width="245" alt="Customize an agent with a nickname, avatar, outfit color, desk prop and personality." />
+
+Select a Live agent with a terminal or session identity, then **Customize**. Pick an avatar, give
+it a nickname, match its outfit tint to its desk, and choose a mug, plant or photo. **Calm** and
+**Lively** change walking pace, idle motion and gestures, never the agent’s behavior or status.
+Choose **Reset** then **Save** to remove a customization.
+
+Turn on **Settings → View → Team milestones** for a small celebration every five observed changes
+to Done today. These are status changes, not verified task completions.
+
 ## Check your team at a glance
 
 **Mini** puts a compact top-down office above **Today**. It uses battery saver and hides name tags
@@ -136,7 +157,11 @@ server, about every 10 seconds while the panel is visible. Both are read-only.
 Notification preferences use Orca’s plugin storage. Other settings and the daily counters use
 panel local storage when available; otherwise they last only for the current session. The daily
 summary stores only dates, counts and durations for today and yesterday, not tasks, agent IDs or
-workspace names. These totals are not sent anywhere. Inspect the source and Orca's approval prompt before installing.
+workspace names. These totals are not sent anywhere.
+
+Separately, customizing a local agent stores its terminal or session ID, chosen nickname and visual
+settings in panel local storage. Demo settings use separate sample IDs. HQ keeps up to 200 profiles.
+Paired agent customizations last only for the panel session because remote IDs can include task titles. Inspect the source and Orca's approval prompt before installing.
 
 The office targets 30 frames per second during movement and 15 while idle, and stops drawing
 while the panel is off screen. Battery saver halves those targets, disables ambient occlusion,

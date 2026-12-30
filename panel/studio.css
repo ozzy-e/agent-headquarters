@@ -1,0 +1,56 @@
+dialog {
+  width: min(540px, 94vw);
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 16px;
+  background: #f8fafc;
+  color: #1f3252;
+  padding: 16px;
+  box-shadow: 0 12px 60px #071e4244;
+  font: 13px system-ui;
+}
+dialog::backdrop { background: #0b1c3866 }
+dialog form { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr) }
+dialog h2 { font-size: 17px; margin: 0 }
+dialog label { display: flex; align-items: center; gap: 6px }
+dialog small { font-size: 12px; color: #485977 }
+dialog canvas { width: 100%; border-radius: 9px }
+dialog :is(select, input:not([type=checkbox])) {
+  margin-left: auto;
+  width: 54%;
+  border: 1px solid #c5cede;
+  padding: 6px;
+  border-radius: 6px;
+  font: inherit;
+}
+dialog form > div { display: flex; flex-wrap: wrap; gap: 5px }
+dialog :is(button, a), #customize-agent {
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+  padding: 7px 9px;
+  font: 600 12px system-ui;
+  background: #e6edf8;
+  color: #214584;
+  text-decoration: none;
+}
+dialog :is(a[href], button[value=save]) { background: #214584; color: white }
+dialog :is(button:disabled, a:not([href])) { opacity: .5; pointer-events: none }
+#customize-agent { margin-top: 6px }
+#milestone:not(:empty) {
+  position: fixed;
+  z-index: 12;
+  pointer-events: none;
+  inset: auto 6px 16px;
+  width: fit-content;
+  margin: auto;
+  background: #172e54;
+  color: #ffe4a1;
+  padding: 12px 16px;
+  border-radius: 16px;
+  font: 600 13px system-ui;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #milestone:not(:empty) { animation: rise .45s ease-out }
+  @keyframes rise { from { transform: translateY(20px); opacity: 0 } }
+}

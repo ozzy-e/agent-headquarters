@@ -35,7 +35,7 @@ body > #today {
 #today dt, #daily-prior, #daily-note { color: #495d76; }
 #today small { font-size: 11px; }
 #alert-error:not(:empty) { padding: 8px; color: #9c3321; }
-@media (max-width: 400px) {
+@media (max-width: 480px) {
   body header #office-location { display: none; }
   body header .tabs button { padding-inline: 6px; }
 }

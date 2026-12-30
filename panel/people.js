@@ -275,8 +275,11 @@ export function createCast(scene, kit, floor) {
     return best
   }
 
-  const spawn = (key, workspace = null, kind = '') => {
-    const avatar = key === 'you' ? executive : pickAvatar(key)
+  const spawn = (key, workspace = null, kind = '', style) => {
+    const chosen = staff[Number(style?.model) - 1]
+    if (chosen) usedAvatars.set(chosen.name, (usedAvatars.get(chosen.name) ?? 0) + 1)
+    const avatar = key === 'you' ? executive : chosen ?? pickAvatar(key)
+    const energy = style?.personality === 'calm' ? 0.75 : style?.personality === 'lively' ? 1.25 : 1
     const body = cloneSkinned(avatar.scene)
     const root = new THREE.Group()
     root.add(body)
@@ -289,23 +292,26 @@ export function createCast(scene, kit, floor) {
     const hash = [...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
     // Clothes take the agent kind's colour (as its name tag and desk do), with a little per-agent drift.
     const wardrobeHue = kind ? (hueOf(kind) + ((hash % 41) - 20) + 360) % 360 : hash % 360
-    const wardrobe = new THREE.Color().setHSL(wardrobeHue / 360, 0.32, 0.5)
+    const wardrobe = new THREE.Color().setHSL((Number(style?.hue) || wardrobeHue) / 360, 0.55, 0.68)
+    const materials = []
     let headMesh = null
     body.traverse((part) => {
       if (!part.isMesh || Array.isArray(part.material)) return
       if (/head|face/i.test(part.name) && !headMesh) {
         part.material = part.material.clone()
+        materials.push(part.material)
         headMesh = part
       }
-      if (key !== 'you' && CLOTHING.test(part.material?.name ?? '')) {
+      if (key !== 'you' && (CLOTHING.test(part.material?.name ?? '') || (style?.hue && /_body$/.test(part.material?.name)))) {
         part.material = part.material.clone()
+        materials.push(part.material)
         part.material.color.multiply(wardrobe)
       }
     })
     const person = {
       key,
       workspace,
-      avatar,
+      avatar, materials, style, energy,
       root,
       hit,
       head,
@@ -346,7 +352,7 @@ export function createCast(scene, kit, floor) {
     next.reset()
     next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity)
     next.clampWhenFinished = once
-    next.timeScale = id === 'walk' ? WALK_PACE : 1
+    next.timeScale = id === 'walk' ? WALK_PACE * person.energy : 1
     // Offset loops so a room full of people never breathes in unison.
     if (!once) next.time = Math.random() * clip.duration
     next.play()
@@ -408,7 +414,7 @@ export function createCast(scene, kit, floor) {
       if (spec.only && arm.s !== spec.only) continue
       gtarget.copy(UP).addScaledVector(gside, arm.s * 0.6).addScaledVector(gforward, 0.1).normalize()
       aim(arm.upper, arm.fore, gtarget, weight)
-      const sway = Math.sin(t * spec.speed + (arm.s > 0 ? 0 : 1.7))
+      const sway = Math.sin(t * spec.speed * person.energy + (arm.s > 0 ? 0 : 1.7))
       gtarget.copy(UP).addScaledVector(gside, arm.s * (0.3 + spec.wave * sway)).normalize()
       aim(arm.fore, arm.hand, gtarget, weight)
     }
@@ -452,7 +458,7 @@ export function createCast(scene, kit, floor) {
       social ? SEATED.social : SEATED[person.state] ?? SEATED.working
     const id = !social && (now || !pool.includes(person.clipId)) ? pool[0] : pool[Math.floor(Math.random() * pool.length)]
     if (id !== person.clipId || now) play(person, id)
-    person.nextFidget = performance.now() + 12000 + Math.random() * 16000
+    person.nextFidget = performance.now() + (12000 + Math.random() * 16000) / person.energy
   }
 
   // Ease the root between the standing point in front of a lounge seat and the seat itself while
@@ -582,7 +588,7 @@ export function createCast(scene, kit, floor) {
     const distance = to.length()
     const yaw = Math.atan2(to.x, to.z)
     turnToward(person, yaw, dt)
-    const step = person.m.walkSpeed * WALK_PACE * dt
+    const step = person.m.walkSpeed * WALK_PACE * person.energy * dt
     if (distance <= step) {
       pos.copy(target)
       person.path.shift()
@@ -661,6 +667,7 @@ export function createCast(scene, kit, floor) {
     person.root.traverse((object) => {
       if (object.isSkinnedMesh) object.skeleton.dispose()
     })
+    for (const material of person.materials) material.dispose()
     person.hit.geometry.dispose()
     person.hit.material.dispose()
     if (person.key !== 'you') usedAvatars.set(person.avatar.name, Math.max(0, (usedAvatars.get(person.avatar.name) ?? 1) - 1))
@@ -766,6 +773,12 @@ export function createCast(scene, kit, floor) {
       const keep = new Set()
       for (const agent of agents) {
         let person = people.get(agent.key)
+        const restyle = person && person.style !== agent.style
+        if (restyle) {
+          if (person.place?.kind === 'desk') person.place.desk.chair('tucked')
+          remove(person)
+          person = null
+        }
         const stateChanged = person && person.state !== agent.state
         if (person) {
           person.workspace = agent.workspace ?? person.workspace ?? null
@@ -777,10 +790,10 @@ export function createCast(scene, kit, floor) {
           const place = desiredPlace(null, agent)
           if (!place) continue
           keep.add(agent.key)
-          person = spawn(agent.key, agent.workspace, agent.kind)
+          person = spawn(agent.key, agent.workspace, agent.kind, agent.style)
           person.state = agent.state
           setPlace(person, place)
-          if (firstSync || REDUCED_MOTION || place.kind === 'reserved') {
+          if (firstSync || restyle || REDUCED_MOTION || place.kind === 'reserved') {
             settle(person)
           } else {
             person.root.position.copy(floor.entrance)

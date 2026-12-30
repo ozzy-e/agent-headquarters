@@ -191,13 +191,14 @@ function createKit(group, hub) {
     const map = graphic(hub, kind, title, subtitle, screen)
     map.anisotropy = 8 // wall graphics are seen at a grazing angle; the renderer clamps to the device
     textures.push(map)
+    const material = new THREE.MeshStandardMaterial({ map, roughness: screen ? 0.4 : 0.78, emissive: screen ? 0x303b40 : 0, emissiveMap: screen ? map : null })
     if (live) {
-      const item = { map, live, title, subtitle, screen }
+      const item = { map, live, title, subtitle, screen, material }
       liveBoards.push(item)
       paintLiveBoard(hub, item, emptyBoardView)
     }
     box(screen ? 'dark' : 'timber', x, y - (h + 0.07) / 2, z, w + 0.07, h + 0.07, 0.038, yaw)
-    surface(new THREE.MeshStandardMaterial({ map, roughness: screen ? 0.4 : 0.78, emissive: screen ? 0x303b40 : 0, emissiveMap: screen ? map : null }), x + Math.sin(yaw) * 0.023, y, z + Math.cos(yaw) * 0.023, w, h, yaw)
+    surface(material, x + Math.sin(yaw) * 0.023, y, z + Math.cos(yaw) * 0.023, w, h, yaw)
   }
   function setBoardView(view) {
     // Copy into a stable shape so equivalent data never causes another canvas upload.
@@ -218,6 +219,9 @@ function createKit(group, hub) {
   }
   return {
     hub, box, cyl, part, rod, board, own, obstacles, setBoardView,
+    setBoardsVisible(visible) {
+      for (const item of liveBoards) item.material.visible = visible
+    },
     furnishAroundExecutiveBay(build) {
       reservingExecutiveBay = true
       try { return build() } finally { reservingExecutiveBay = false }
@@ -1210,6 +1214,7 @@ export function buildHubInterior(hubId, layout, chair) {
   return {
     group, facade, desks: program.desks, spots, route: nav.route, windows,
     setBoardView: kit.setBoardView,
+    setBoardsVisible: kit.setBoardsVisible,
     dispose() {
       facadeKit.dispose()
       kit.dispose()
