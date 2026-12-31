@@ -489,7 +489,7 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
       return { ...agent, main: 'You', sub: 'The CEO', ceo: true }
     }
     const [main, sub] = tagText(agent, tagLabel)
-    return { state: agent.state, kind: agent.kind, label: agent.label, workspace: agent.workspace, main, sub, title: agent.title }
+    return { state: agent.state, kind: agent.kind, label: agent.label, project: agent.project, workspace: agent.workspace, main, sub, title: agent.title }
   }
   const syncTags = (agents) => {
     const live = new Set(agents.map((a) => a.key))
@@ -583,7 +583,7 @@ function buildOffice(host, { onPick, onHover, renderer, layout, kit, castKit, hu
   const boardView = ({ live, needs, working, done, incomplete }) => {
     const counts = new Map()
     for (const a of live) {
-      const name = a?.workspace || 'No workspace'
+      const name = a?.project || a?.workspace || 'No workspace'
       counts.set(name, (counts.get(name) ?? 0) + 1)
     }
     const projects = [...counts]

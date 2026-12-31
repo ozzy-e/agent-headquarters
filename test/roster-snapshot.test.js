@@ -11,6 +11,24 @@ const server = { kind: 'server', id: 'Lab', label: 'Lab', stale: false }
 const where = (workspaceId) => ({ workspaceId, displayName: workspaceId, branch: 'main' })
 const rows = (roster) => roster.rows.map(({ terminalId, workspaceId, stale }) => [terminalId, workspaceId, stale])
 
+import { tagText } from '../panel/tags.js'
+
+test('office tags distinguish projects with identical worktree and agent names', async () => {
+  const hq = fixture()
+  const agents = ['Billing', 'Store'].map((project) => agent(project, project, { project, workspaceName: 'fix-login' }))
+  hq.snapshot({ agents, servers: [], sources: [] })
+  const { rows } = await hq.read()
+  for (const row of rows) {
+    assert.equal(row.workspace, `${row.terminalId} / fix-login`)
+    assert.deepEqual(tagText(row, 'agent'), [row.label, row.terminalId])
+    assert.deepEqual(tagText(row, 'project'), [row.terminalId, row.label])
+    assert.deepEqual(tagText(row, 'task'), [row.title, `${row.terminalId} · ${row.label}`])
+  }
+  assert.equal(rows.length, 2)
+  assert.deepEqual(tagText({ label: 'Codex', workspace: 'Mobile' }, 'agent'), ['Codex', 'Mobile'])
+  assert.deepEqual(tagText({ label: 'Codex' }, 'agent'), ['Codex', ''])
+})
+
 function fixture() {
   let snapshot
   let contexts = []

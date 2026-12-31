@@ -118,7 +118,7 @@
         top: 0;
         will-change: transform;
       }
-      /* Agent nameplates: a badge with a project band, one line until selected. */
+      /* Stack the project below the agent so narrow offices keep compact tags. */
       .tags .tag-avatar {
         width: 18px;
         height: 18px;
@@ -134,12 +134,7 @@
         height: 3px;
         border-radius: 0 0 3px 3px;
       }
-      .tags .tag-sub {
-        display: none;
-      }
-      .tags .tag.selected .tag-sub {
-        display: block;
-      }
+      .tag.ceo:not(.selected) .tag-sub { display: none; }
       .tags .tag[data-state='waiting']::before,
       .tags .tag[data-state='blocked']::before {
         display: none;
@@ -170,7 +165,7 @@
       }
       .tag-line {
         display: flex;
-        gap: 5px;
+        flex-direction: column;
         min-width: 0;
       }
       .tag-main {
@@ -186,7 +181,10 @@
         color: var(--tag-muted);
       }
       .tag-sub {
-        max-width: clamp(40px, 16vw, 90px);
+        max-width: clamp(72px, 28vw, 150px);
+        color: var(--tag-ink);
+        font-size: 10px;
+        line-height: 12px;
       }
       .tag-sub:empty {
         display: none;
@@ -1006,9 +1004,6 @@
         border-radius: 8px;
         background: linear-gradient(#cdd8df, #e3e8eb);
       }
-      .tag-preview .tag-sub {
-        display: none;
-      }
       .sr-only {
         position: absolute;
         width: 1px;
@@ -1072,6 +1067,11 @@
       #roster .row-status.working {
         color: var(--working-ink);
       }
+      #roster .row-project {
+        font-size: 12px;
+        font-weight: 650;
+      }
+      #roster .row-project:empty { display: none; }
       #roster .sub {
         color: var(--orca-muted-foreground);
       }
@@ -1193,7 +1193,7 @@
       <div id="inspect" hidden></div>
       <section id="roster" aria-label="Live agent roster" hidden>
         <div class="roster-tools">
-          <input type="search" id="roster-search" placeholder="Search agents or tasks" aria-label="Search agents" />
+          <input type="search" id="roster-search" placeholder="Project, agent or task" aria-label="Search by project, agent or task" />
           <select id="roster-wing" aria-label="Workspace"><option value="">All workspaces</option></select>
         </div>
         <div class="roster-summary">

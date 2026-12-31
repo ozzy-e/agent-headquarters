@@ -158,6 +158,7 @@ function normalize(agent, key) {
     label,
     kind,
     title: cleanTitle(agent.task?.title ?? agent.title ?? '') || label,
+    project: agent.project || null,
     // "CoT-Atlas" for a project's main checkout, "CoT-Atlas / fix-login" for one of its worktrees.
     workspace: [agent.project, agent.workspaceName === agent.branch && agent.project ? null : agent.workspaceName]
       .filter(Boolean)
