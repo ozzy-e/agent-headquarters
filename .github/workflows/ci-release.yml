@@ -49,8 +49,8 @@ jobs:
           orca-ide plugin test .
 
   tag:
-    name: Bump version and publish tag
-    # Every merge to main gets a new release tag. No manual version bump needed.
+    name: Publish tag for a new manifest version
+    # Orca rejects a tag whose manifest repeats a listed version, so only a version bump releases.
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: verify
     runs-on: ubuntu-24.04
@@ -62,7 +62,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Compute next version, commit manifest, and push tag
+      - name: Push tag if the manifest version is new
         id: publish
         shell: bash
         run: |
@@ -72,7 +72,7 @@ jobs:
           # Highest existing release tag, e.g. 0.6.0
           latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -1)
           if [[ -z "$latest" ]]; then
-            echo "No existing vX.Y.Z tag found to bump from." >&2
+            echo "No existing vX.Y.Z tag found to compare with." >&2
             exit 1
           fi
 
@@ -82,15 +82,13 @@ jobs:
             exit 1
           fi
 
-          # If someone bumped the manifest past the latest tag by hand (e.g. 0.7.0),
-          # honor that version. Otherwise increment the patch number.
+          # Release only when the manifest is ahead of every existing tag.
           higher=$(printf '%s\n%s\n' "$latest" "$manifest" | sort -V | tail -1)
-          if [[ "$manifest" != "$latest" && "$higher" == "$manifest" ]]; then
-            version="$manifest"
-          else
-            IFS=. read -r major minor patch <<< "$latest"
-            version="$major.$minor.$((patch + 1))"
+          if [[ "$manifest" == "$latest" || "$higher" != "$manifest" ]]; then
+            echo "::notice::No release: orca-plugin.json is $manifest and the latest tag is v$latest. Bump the manifest past it to publish."
+            exit 0
           fi
+          version="$manifest"
           tag="v$version"
 
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
@@ -98,7 +96,6 @@ jobs:
             exit 1
           fi
 
-          # Tag only: main is protected from bot commits, so orca-plugin.json is not rewritten.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$tag" -m "Agent Headquarters $version" HEAD
@@ -110,6 +107,7 @@ jobs:
             echo "version=$version"
           } >> "$GITHUB_OUTPUT"
       - name: Create GitHub release with notes
+        if: steps.publish.outputs.tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
