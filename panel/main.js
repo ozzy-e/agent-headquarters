@@ -89,7 +89,8 @@ const rosterList = $('roster-list')
 const rosterSummary = $('roster-summary-text')
 const rosterClear = $('roster-clear')
 const emptyRoster = Object.assign(document.createElement('div'), { className: 'empty' })
-const locationOf = (agent) => [agent.label, agent.workspace, demo ? 'Demo' : agent.server || 'Local Orca'].filter(Boolean).join(' · ')
+const sourceOf = (agent) => demo ? 'Demo' : agent.server || 'Local Orca'
+const locationOf = (agent) => [agent.workspace, agent.label, sourceOf(agent)].filter(Boolean).join(' · ')
 const stateOf = (agent) => {
   const state = STATE_TEXT[agent.state]
   if (agent.stale) return `Last seen: ${state}`
@@ -100,9 +101,9 @@ const stateOf = (agent) => {
 const makeRow = (key) => {
   const el = document.createElement('div')
   el.className = 'agent'
-  el.innerHTML = `<button type="button" class="row"><strong class="name"></strong><span class="sub"></span><span class="row-status"></span></button><button type="button" class="open-orca">Open in Orca</button>`
+  el.innerHTML = `<button type="button" class="row"><span class="row-project"></span><strong class="name"></strong><span class="sub"></span><span class="row-status"></span></button><button type="button" class="open-orca">Open in Orca</button>`
   const [select, open] = el.children
-  const [name, sub, status] = select.children
+  const [project, name, sub, status] = select.children
   select.onclick = () => {
     const opener = activeFilter()
     choose(fullRoster() && key === selected ? null : key)
@@ -112,7 +113,7 @@ const makeRow = (key) => {
     }
   }
   open.onclick = () => openInOrca(key)
-  return { el, select, open, name, sub, status }
+  return { el, select, open, project, name, sub, status }
 }
 
 const fullRoster = () => mode === 'roster' || officeFailure !== null
@@ -166,7 +167,8 @@ const renderRoster = () => {
     setText(row.name, agent.title)
     const desk = office?.deskOf(agent.key)
     const location = locationOf(agent)
-    setText(row.sub, location + (desk ? ` · Desk ${desk}` : ''))
+    setText(row.project, agent.workspace || '')
+    setText(row.sub, [agent.label, agent.branch, sourceOf(agent), desk && `Desk ${desk}`].filter(Boolean).join(' · '))
     row.status.className = agent.stale ? 'row-status' : `row-status ${agent.state}`
     setText(row.status, stateOf(agent))
     row.open.hidden = !canOpenInOrca(agent)
@@ -465,7 +467,10 @@ const noteActivity = (next) => {
     if (was === undefined) what = 'joined'
     else if (needsYou(agent.state) && !needsYou(was)) what = agent.state === 'blocked' ? 'is blocked' : 'needs you'
     else if (agent.state === 'done' && was !== 'done') what = 'finished'
-    if (what) activity.unshift({ id: ++activityId, key: agent.key, title: agent.title, what, state: agent.state, at })
+    if (what) {
+      const title = [agent.project || agent.workspace, agent.title].filter(Boolean).join(' · ')
+      activity.unshift({ id: ++activityId, key: agent.key, title, what, state: agent.state, at })
+    }
   }
   activity = activity.slice(0, TICKER_SIZE)
 }

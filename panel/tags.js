@@ -18,11 +18,11 @@ const HUES = { claude: 18, codex: 190, gemini: 215, omp: 265, opencode: 155, ope
 export const hueOf = (kind) => HUES[kind] ?? [...kind].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
 const projectHueOf = (workspace) => [...(workspace || '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 23)
 
-// What the pill says for an agent: the agent and its project, its task and the agent, or its
-// project and the agent.
-export function tagText({ label, title, workspace }, mode) {
-  const project = workspace?.split(' / ').at(-1) ?? ''
-  const [main, sub] = mode === 'task' ? [title, label]
+// The workspace breadcrumb can end in a worktree name shared by unrelated projects.
+export function tagText(agent, mode) {
+  const { label, title } = agent
+  const project = agent.project || agent.workspace || ''
+  const [main, sub] = mode === 'task' ? [title, [project, label].filter(Boolean).join(' · ')]
     : mode === 'project' ? [project || label, label]
     : [label || title, project]
   return [main, sub && sub !== main ? sub : '']
@@ -58,15 +58,15 @@ export function createTag() {
       el.dataset.state = view.state
       mark.textContent = MARKS[view.state] ?? ''
     }
-    if (changed('workspace') || changed('kind') || changed('label')) {
+    if (changed('project') || changed('workspace') || changed('kind') || changed('label')) {
       avatar.textContent = (view.label || view.kind || '?').trim().charAt(0).toUpperCase()
       el.style.setProperty('--hue', hueOf(view.kind ?? ''))
-      el.style.setProperty('--project-hue', projectHueOf(view.workspace ?? view.label ?? ''))
+      el.style.setProperty('--project-hue', projectHueOf(view.project || view.workspace || view.label || ''))
     }
     if (changed('main')) main.textContent = view.main
     if (changed('sub')) sub.textContent = view.sub
     if (changed('title')) title.textContent = view.title ?? ''
-    if (changed('state') || changed('main')) {
+    if (changed('state') || changed('main') || changed('sub')) {
       const label = STATUS[view.state] ?? ''
       word.textContent = label
       el.setAttribute('aria-label', [view.main, view.sub, view.state === 'working' ? 'working' : view.state === 'done' ? 'done' : label].filter(Boolean).join(', '))

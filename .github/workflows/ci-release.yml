@@ -11,14 +11,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-tags-main
-  cancel-in-progress: false
+  group: release-tags-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
     name: Validate and test plugin
     # The desktop build bundles the official plugin test harness; the server-only build does not.
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -28,23 +28,25 @@ jobs:
         shell: bash
         env:
           ORCA_VERSION: '1.4.304'
-          ORCA_ARCHIVE_SHA256: '666a3cb923b35556c16213abb6dcd85ab54d1e19b02c4cce5fa0579bf2da1c3c'
+          ORCA_ARCHIVE_SHA256: '6377bd8211d5932ce6a303843feb3ff024fbe0133484bfda45996b343fe9f2c2'
         run: |
-          archive="$RUNNER_TEMP/orca-desktop.zip"
+          archive="$RUNNER_TEMP/orca-desktop.deb"
           install_dir="$RUNNER_TEMP/orca-desktop"
           curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/Orca-${ORCA_VERSION}-arm64-mac.zip" \
+            "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-ide_${ORCA_VERSION}_amd64.deb" \
             --output "$archive"
-          printf '%s  %s\n' "$ORCA_ARCHIVE_SHA256" "$archive" | shasum -a 256 -c
-          ditto -x -k "$archive" "$install_dir"
-          test -x "$install_dir/Orca.app/Contents/Resources/bin/orca"
-          printf '%s\n' "$install_dir/Orca.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+          printf '%s  %s\n' "$ORCA_ARCHIVE_SHA256" "$archive" | sha256sum -c -
+          # Extract without installing system-wide or running package scripts.
+          dpkg-deb -x "$archive" "$install_dir"
+          bin="$install_dir/opt/Orca/resources/bin"
+          test -x "$bin/orca-ide"
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
       - name: Validate manifest and run tests
         shell: bash
         run: |
-          orca plugin validate .
-          orca plugin check .
-          orca plugin test .
+          orca-ide plugin validate .
+          orca-ide plugin check .
+          orca-ide plugin test .
 
   tag:
     name: Bump version and publish tag

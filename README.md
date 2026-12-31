@@ -140,13 +140,17 @@ server's agents for you (see [Access and privacy](#access-and-privacy)).
 - **Roster** lists everyone, even when the twelve desks and lounge fill up. It works without
   3D. HQ remembers your view and skips loading the scene when you start in Roster.
 - **All** or a **status count** opens that list right on the floor, or filters it in Roster.
-  Search by task, agent or host, or choose a workspace. Use the arrow keys, Home and End to
+  Each row shows the workspace above the task, with agent, branch and host below.
+  Search by project, task, agent or host, or choose a workspace. Use the arrow keys, Home and End to
   move between rows. Select a row for details or **Open in Orca** to visit a local agent.
 - **Need you** shows waiting and blocked agents, oldest first. **Camera tour** visits them in
   that order. For paired servers, the time is the last update, not a measured wait.
 - **Not live** means a source couldn't be reached. Its last known agents stay under **All**
   but don't occupy desks, count toward live totals or enter the tour. A successful empty
   response clears them.
+- **Office** shows the project under each agent’s name, falling back to the workspace when
+  no project is available. Choose **Settings → Name tags → Tag shows → Project** to put the
+  project first. Select an agent for its full workspace and branch.
 - **Settings** lets you choose a hub, your CEO avatar, name tags, breaks, camera, light,
   weather, skyline, Christmas tree, activity ticker, local notifications and battery saver.
 
